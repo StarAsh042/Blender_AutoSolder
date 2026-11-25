@@ -27,6 +27,16 @@ def create_solder_material():
     return material
 
 
+def find_existing_ring(object_a, object_b):
+    source_names = {object_a.name, object_b.name}
+    for obj in bpy.data.objects:
+        name_a = obj.get("solder_object_a")
+        name_b = obj.get("solder_object_b")
+        if name_a is not None and name_b is not None and {name_a, name_b} == source_names:
+            return obj
+    return None
+
+
 class OBJECT_OT_solder_on_intersection(Operator):
     bl_idname = "object.solder_on_intersection"
     bl_label = "Solder on Intersection"
@@ -69,11 +79,17 @@ class OBJECT_OT_solder_on_intersection(Operator):
         material = bpy.data.materials.get(self.material_name) if self.material_name != 'DEFAULT' else None
         material = material or bpy.data.materials.get("Solder") or create_solder_material()
 
-        mesh = bpy.data.meshes.new("Solder Intersection")
-        result = bpy.data.objects.new("Solder Intersection", mesh)
-        context.collection.objects.link(result)
+        result = find_existing_ring(object_a, object_b)
+        if result is None:
+            mesh = bpy.data.meshes.new("Solder Intersection")
+            result = bpy.data.objects.new("Solder Intersection", mesh)
+            context.collection.objects.link(result)
+            result["solder_object_a"] = object_a.name
+            result["solder_object_b"] = object_b.name
 
-        modifier = result.modifiers.new("Solder Ring", "NODES")
+        modifier = result.modifiers.get("Solder Ring")
+        if modifier is None:
+            modifier = result.modifiers.new("Solder Ring", "NODES")
         group = get_node_group()
         modifier.node_group = group
         inputs = modifier.properties.inputs
@@ -82,6 +98,8 @@ class OBJECT_OT_solder_on_intersection(Operator):
         getattr(inputs, socket_identifier(group, "Radius")).value = self.radius
         getattr(inputs, socket_identifier(group, "Resolution")).value = self.resolution
         getattr(inputs, socket_identifier(group, "Material")).value = material
+        result.update_tag()
+        context.view_layer.update()
 
         for obj in context.selected_objects:
             obj.select_set(False)

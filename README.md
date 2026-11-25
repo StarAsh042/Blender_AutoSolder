@@ -35,7 +35,7 @@
 
 ## 打包
 
-运行 `python scripts/package_addon.py`。脚本从插件 `bl_info` 读取版本号，写入 `dist/Blender_AutoSolder-<版本>.zip`，当前为 `dist/Blender_AutoSolder-0.6.0.zip`。包内顶层目录名固定为 `Blender_AutoSolder`，与版本号无关。这样新版本覆盖安装时不会留下并存的旧模块，也不会出现同一操作被重复注册。`dist/` 已被 Git 忽略，不进入版本库。
+运行 `python scripts/package_addon.py`。脚本从插件 `bl_info` 读取版本号，写入 `dist/Blender_AutoSolder-<版本>.zip`，当前为 `dist/Blender_AutoSolder-0.7.0.zip`。包内顶层目录名固定为 `Blender_AutoSolder`，与版本号无关。这样新版本覆盖安装时不会留下并存的旧模块，也不会出现同一操作被重复注册。`dist/` 已被 Git 忽略，不进入版本库。
 
 每次提交后，`.githooks/post-commit` 自动运行同一个打包命令。其他克隆先运行 `git config core.hooksPath .githooks`，启用该钩子。
 

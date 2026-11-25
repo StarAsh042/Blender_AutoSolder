@@ -289,6 +289,36 @@ print("VERIFY: PASS resolution property sets modifier input and ring geometry")
 
 bpy.data.objects.remove(ring, do_unlink=True)
 bpy.ops.object.select_all(action="DESELECT")
+cube.select_set(True)
+sphere.select_set(True)
+bpy.context.view_layer.objects.active = cube
+assert bpy.ops.object.solder_on_intersection(radius=0.05) == {"FINISHED"}
+ring = bpy.context.object
+assert len([o for o in bpy.data.objects if o.name.startswith("Solder Intersection")]) == 1
+assert ring.get("solder_object_a") == cube.name
+assert ring.get("solder_object_b") == sphere.name
+bpy.ops.object.select_all(action="DESELECT")
+cube.select_set(True)
+sphere.select_set(True)
+bpy.context.view_layer.objects.active = cube
+assert bpy.ops.object.solder_on_intersection(radius=0.2) == {"FINISHED"}
+assert len([o for o in bpy.data.objects if o.name.startswith("Solder Intersection")]) == 1
+assert bpy.context.object == ring
+redo_inputs = ring.modifiers[0].properties.inputs
+redo_radius_id = geometry.socket_identifier(ring.modifiers[0].node_group, "Radius")
+assert abs(getattr(redo_inputs, redo_radius_id).value - 0.2) < 1e-6
+ring.update_tag()
+depsgraph.update()
+evaluated = ring.evaluated_get(depsgraph)
+mesh = evaluated.to_mesh()
+redo_xs = [v.co.x for v in mesh.vertices]
+assert len(redo_xs) > 0
+assert all(0.8 - 1e-6 <= x <= 1.2 + 1e-6 for x in redo_xs)
+evaluated.to_mesh_clear()
+print("VERIFY: PASS F9 redo updates the existing modifier instead of creating a ring")
+
+bpy.data.objects.remove(ring, do_unlink=True)
+bpy.ops.object.select_all(action="DESELECT")
 assert operator.poll(bpy.context) is False
 assert bpy.ops.object.solder_on_intersection.poll() is False
 cube.select_set(True)
