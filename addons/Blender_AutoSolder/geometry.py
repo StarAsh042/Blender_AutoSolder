@@ -72,6 +72,8 @@ def get_node_group():
     resolution_socket = group.interface.new_socket(name="Resolution", in_out="INPUT", socket_type="NodeSocketInt")
     group.interface.new_socket(name="Material", in_out="INPUT", socket_type="NodeSocketMaterial")
     group.interface.new_socket(name="Geometry", in_out="OUTPUT", socket_type="NodeSocketGeometry")
+    radius_socket.min_value = 0.0
+    resolution_socket.min_value = 0
     radius_socket.default_value = DEFAULT_RADIUS
     resolution_socket.default_value = DEFAULT_RESOLUTION
 

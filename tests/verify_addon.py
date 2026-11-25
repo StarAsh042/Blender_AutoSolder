@@ -131,9 +131,45 @@ assert bpy.ops.object.solder_on_intersection() == {"FINISHED"}
 ring = bpy.context.object
 assert ring.name == "Solder Intersection"
 assert [m.type for m in ring.modifiers] == ["NODES"]
+property_by_name = {
+    prop.identifier: prop
+    for prop in bpy.ops.object.solder_on_intersection.get_rna_type().properties
+}
+assert property_by_name["radius"].hard_min == 0.0
+assert property_by_name["resolution"].hard_min == 0
+group = ring.modifiers[0].node_group
+interface_item_by_name = {
+    item.name: item
+    for item in group.interface.items_tree
+    if item.item_type == "SOCKET"
+}
+assert interface_item_by_name["Radius"].min_value == 0.0
+assert interface_item_by_name["Resolution"].min_value == 0
 solder_material = bpy.data.materials.get("Solder")
 assert_new_solder_material(solder_material)
 print("VERIFY: PASS new Solder material Principled BSDF settings and output link")
+print("VERIFY: PASS radius and resolution minimum values are zero")
+
+bpy.data.objects.remove(ring, do_unlink=True)
+cube.select_set(True)
+sphere.select_set(True)
+bpy.context.view_layer.objects.active = cube
+assert bpy.ops.object.solder_on_intersection(radius=-1, resolution=-1) == {"FINISHED"}
+ring = bpy.context.object
+inputs = ring.modifiers[0].properties.inputs
+radius_id = geometry.socket_identifier(ring.modifiers[0].node_group, "Radius")
+resolution_id = geometry.socket_identifier(ring.modifiers[0].node_group, "Resolution")
+assert getattr(inputs, radius_id).value >= 0
+assert getattr(inputs, resolution_id).value >= 0
+print("VERIFY: PASS negative radius and resolution are clamped to nonnegative modifier inputs")
+bpy.data.objects.remove(ring, do_unlink=True)
+cube.select_set(True)
+sphere.select_set(True)
+bpy.context.view_layer.objects.active = cube
+assert bpy.ops.object.solder_on_intersection() == {"FINISHED"}
+ring = bpy.context.object
+assert ring.name == "Solder Intersection"
+assert [m.type for m in ring.modifiers] == ["NODES"]
 
 depsgraph = bpy.context.evaluated_depsgraph_get()
 evaluated = ring.evaluated_get(depsgraph)

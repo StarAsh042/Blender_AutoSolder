@@ -36,10 +36,10 @@ class OBJECT_OT_solder_on_intersection(Operator):
     radius: FloatProperty(
         name="Radius",
         default=DEFAULT_RADIUS,
-        min=0.001,
+        min=0.0,
         max=10.0,
     )
-    resolution: IntProperty(name="Resolution", default=DEFAULT_RESOLUTION, min=3, max=128)
+    resolution: IntProperty(name="Resolution", default=DEFAULT_RESOLUTION, min=0, max=128)
     material_name: EnumProperty(name="Material", items=material_items)
 
     @classmethod
