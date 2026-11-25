@@ -1,7 +1,30 @@
 import bpy
+from bpy.props import EnumProperty, FloatProperty
 from bpy.types import Operator
 
 from .geometry import DEFAULT_RADIUS, get_node_group, is_closed_manifold, socket_identifier
+
+
+def material_items(self, context):
+    return [('DEFAULT', 'Default (Solder)', 'Use the default Solder material')] + [(m.name, m.name, '') for m in bpy.data.materials]
+
+
+def create_solder_material():
+    material = bpy.data.materials.new("Solder")
+    material.use_nodes = True
+    nodes = material.node_tree.nodes
+    links = material.node_tree.links
+    nodes.clear()
+
+    output = nodes.new("ShaderNodeOutputMaterial")
+    output.location = (220, 0)
+    principled = nodes.new("ShaderNodeBsdfPrincipled")
+    principled.location = (0, 0)
+    principled.inputs["Base Color"].default_value = (0.8, 0.8, 0.8, 1.0)
+    principled.inputs["Metallic"].default_value = 1.0
+    principled.inputs["Roughness"].default_value = 0.25
+    links.new(principled.outputs["BSDF"], output.inputs["Surface"])
+    return material
 
 
 class OBJECT_OT_solder_on_intersection(Operator):
@@ -10,10 +33,21 @@ class OBJECT_OT_solder_on_intersection(Operator):
     bl_description = "Create a solder ring along the intersection of two selected closed meshes"
     bl_options = {"REGISTER", "UNDO"}
 
+    radius: FloatProperty(
+        name="Radius",
+        default=DEFAULT_RADIUS,
+        min=0.001,
+        max=10.0,
+    )
+    material_name: EnumProperty(name="Material", items=material_items)
+
     @classmethod
     def poll(cls, context):
         selected = context.selected_objects
         return len(selected) == 2 and all(obj.type == "MESH" for obj in selected)
+
+    def invoke(self, context, event):
+        return context.window_manager.invoke_props_dialog(self)
 
     def execute(self, context):
         selected = list(context.selected_objects)
@@ -27,9 +61,8 @@ class OBJECT_OT_solder_on_intersection(Operator):
                 return {"CANCELLED"}
 
         object_a, object_b = selected
-        material = bpy.data.materials.get("Solder")
-        if material is None:
-            material = bpy.data.materials.new("Solder")
+        material = bpy.data.materials.get(self.material_name) if self.material_name != 'DEFAULT' else None
+        material = material or bpy.data.materials.get("Solder") or create_solder_material()
 
         mesh = bpy.data.meshes.new("Solder Intersection")
         result = bpy.data.objects.new("Solder Intersection", mesh)
@@ -41,7 +74,7 @@ class OBJECT_OT_solder_on_intersection(Operator):
         inputs = modifier.properties.inputs
         getattr(inputs, socket_identifier(group, "Object A")).value = object_a
         getattr(inputs, socket_identifier(group, "Object B")).value = object_b
-        getattr(inputs, socket_identifier(group, "Radius")).value = DEFAULT_RADIUS
+        getattr(inputs, socket_identifier(group, "Radius")).value = self.radius
         getattr(inputs, socket_identifier(group, "Material")).value = material
 
         for obj in context.selected_objects:

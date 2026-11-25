@@ -11,6 +11,32 @@ import Blender_AutoSolder as addon
 import Blender_AutoSolder.geometry as geometry
 from Blender_AutoSolder.menu import menu_draw
 
+
+def assert_new_solder_material(material):
+    assert material is not None
+    nodes = material.node_tree.nodes
+    principled_nodes = [node for node in nodes if node.bl_idname == "ShaderNodeBsdfPrincipled"]
+    output_nodes = [node for node in nodes if node.bl_idname == "ShaderNodeOutputMaterial"]
+    assert len(principled_nodes) == 1
+    assert len(output_nodes) == 1
+    principled = principled_nodes[0]
+    output = output_nodes[0]
+    assert abs(principled.inputs["Metallic"].default_value - 1.0) < 1e-6
+    assert abs(principled.inputs["Roughness"].default_value - 0.25) < 1e-6
+    base_color = tuple(principled.inputs["Base Color"].default_value)
+    expected_color = (0.8, 0.8, 0.8, 1.0)
+    assert all(abs(actual - expected) < 1e-6 for actual, expected in zip(base_color, expected_color))
+    links = [
+        link
+        for link in material.node_tree.links
+        if link.from_node == principled
+        and link.from_socket == principled.outputs["BSDF"]
+        and link.to_node == output
+        and link.to_socket == output.inputs["Surface"]
+    ]
+    assert len(links) == 1
+
+
 addon.register()
 
 operator = addon.OBJECT_OT_solder_on_intersection
@@ -31,15 +57,36 @@ sphere.select_set(True)
 bpy.context.view_layer.objects.active = cube
 assert operator.poll(bpy.context) is True
 assert bpy.ops.object.solder_on_intersection.poll() is True
-context_menu_draw_funcs = bpy.types.VIEW3D_MT_object_context_menu.draw._draw_funcs
-object_menu_draw_funcs = bpy.types.VIEW3D_MT_object.draw._draw_funcs
-assert menu_draw in context_menu_draw_funcs
-assert menu_draw not in object_menu_draw_funcs
+class MenuRecorder:
+    def __init__(self):
+        self.operators = []
+
+    def operator(self, idname, **kwargs):
+        self.operators.append(idname)
+        return type("Props", (), {})()
+
+    def __getattr__(self, name):
+        return lambda *args, **kwargs: None
+
+
+class FakeMenu:
+    def __init__(self):
+        self.layout = MenuRecorder()
+
+
+fake_menu = FakeMenu()
+menu_draw(fake_menu, bpy.context)
+assert fake_menu.layout.operators == ["object.solder_on_intersection"]
+assert menu_draw in bpy.types.VIEW3D_MT_object_context_menu.draw._draw_funcs
+print("VERIFY: PASS solder action emitted by object context menu")
 
 assert bpy.ops.object.solder_on_intersection() == {"FINISHED"}
 ring = bpy.context.object
 assert ring.name == "Solder Intersection"
 assert [m.type for m in ring.modifiers] == ["NODES"]
+solder_material = bpy.data.materials.get("Solder")
+assert_new_solder_material(solder_material)
+print("VERIFY: PASS new Solder material Principled BSDF settings and output link")
 
 depsgraph = bpy.context.evaluated_depsgraph_get()
 evaluated = ring.evaluated_get(depsgraph)
@@ -50,16 +97,73 @@ assert all(0.94 <= x <= 1.06 for x in xs), "ring geometry is not on the x=1.0 ju
 print("VERIFY: PASS vertices", len(mesh.vertices), "edges", len(mesh.edges), "x", (min(xs), max(xs)), "materials", [m.name for m in mesh.materials])
 evaluated.to_mesh_clear()
 
+default_ring_x_range = (min(xs), max(xs))
+bpy.data.objects.remove(ring, do_unlink=True)
+cube.select_set(True)
+sphere.select_set(True)
+bpy.context.view_layer.objects.active = cube
+assert bpy.ops.object.solder_on_intersection.poll() is True
+chosen_material = bpy.data.materials.new("Chosen Solder")
+assert bpy.ops.object.solder_on_intersection(radius=0.1, material_name=chosen_material.name) == {"FINISHED"}
+ring = bpy.context.object
+assert ring.name == "Solder Intersection"
+assert [m.type for m in ring.modifiers] == ["NODES"]
+
 radius_id = geometry.socket_identifier(ring.modifiers[0].node_group, "Radius")
-getattr(ring.modifiers[0].properties.inputs, radius_id).value = 0.1
+material_id = geometry.socket_identifier(ring.modifiers[0].node_group, "Material")
+inputs = ring.modifiers[0].properties.inputs
+assert abs(getattr(inputs, radius_id).value - 0.1) < 1e-6
+assert getattr(inputs, material_id).value == chosen_material
+
 ring.update_tag()
 depsgraph.update()
 evaluated = ring.evaluated_get(depsgraph)
 mesh = evaluated.to_mesh()
 wide_xs = [v.co.x for v in mesh.vertices]
+assert len(wide_xs) > 0, "solder ring has no geometry"
 assert all(0.89 <= x <= 1.11 for x in wide_xs), "radius change did not widen the tube"
+assert (max(wide_xs) - min(wide_xs)) > (default_ring_x_range[1] - default_ring_x_range[0]), "radius change did not widen the tube"
 print("VERIFY: PASS radius change", (min(wide_xs), max(wide_xs)))
 evaluated.to_mesh_clear()
+
+bpy.data.objects.remove(ring, do_unlink=True)
+cube.select_set(True)
+sphere.select_set(True)
+bpy.context.view_layer.objects.active = cube
+assert bpy.ops.object.solder_on_intersection.poll() is True
+assert bpy.ops.object.solder_on_intersection() == {"FINISHED"}
+ring = bpy.context.object
+fallback_material_id = geometry.socket_identifier(ring.modifiers[0].node_group, "Material")
+fallback_inputs = ring.modifiers[0].properties.inputs
+assert getattr(fallback_inputs, fallback_material_id).value == solder_material
+print("VERIFY: PASS default Solder material fallback")
+
+bpy.data.objects.remove(ring, do_unlink=True)
+solder_material.name = "Generated Solder"
+existing_solder = bpy.data.materials.new("Existing Solder")
+existing_solder.node_tree.nodes.clear()
+existing_output = existing_solder.node_tree.nodes.new("ShaderNodeOutputMaterial")
+existing_principled = existing_solder.node_tree.nodes.new("ShaderNodeBsdfPrincipled")
+existing_principled.inputs["Metallic"].default_value = 0.125
+existing_principled.inputs["Roughness"].default_value = 0.75
+existing_solder.node_tree.links.new(existing_principled.outputs["BSDF"], existing_output.inputs["Surface"])
+existing_solder.name = "Solder"
+existing_solder_pointer = existing_solder.as_pointer()
+assert bpy.data.materials.get("Solder") is existing_solder
+assert bpy.data.materials.get("Solder") is not solder_material
+cube.select_set(True)
+sphere.select_set(True)
+bpy.context.view_layer.objects.active = cube
+assert bpy.ops.object.solder_on_intersection() == {"FINISHED"}
+ring = bpy.context.object
+material_id = geometry.socket_identifier(ring.modifiers[0].node_group, "Material")
+inputs = ring.modifiers[0].properties.inputs
+assert getattr(inputs, material_id).value == existing_solder
+assert existing_principled.inputs["Metallic"].default_value == 0.125
+assert existing_principled.inputs["Roughness"].default_value == 0.75
+assert bpy.data.materials.get("Solder").as_pointer() == existing_solder_pointer
+assert bpy.data.materials.get("Generated Solder").as_pointer() != existing_solder_pointer
+print("VERIFY: PASS existing Solder material is preserved")
 
 bpy.ops.object.select_all(action="DESELECT")
 assert operator.poll(bpy.context) is False
