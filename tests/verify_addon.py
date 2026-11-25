@@ -10,6 +10,7 @@ sys.path.insert(0, ADDON_DIR)
 import Blender_AutoSolder as addon
 import Blender_AutoSolder.geometry as geometry
 from Blender_AutoSolder.menu import menu_draw
+from Blender_AutoSolder.panel import VIEW3D_PT_solder_on_intersection
 
 
 def assert_new_solder_material(material):
@@ -79,6 +80,19 @@ menu_draw(fake_menu, bpy.context)
 assert fake_menu.layout.operators == ["object.solder_on_intersection"]
 assert menu_draw in bpy.types.VIEW3D_MT_object_context_menu.draw._draw_funcs
 print("VERIFY: PASS solder action emitted by object context menu")
+
+panel = VIEW3D_PT_solder_on_intersection
+assert panel.bl_space_type == "VIEW_3D"
+assert panel.bl_region_type == "UI"
+assert panel.bl_category == "Solder"
+assert issubclass(panel, bpy.types.Panel)
+assert "Blender_AutoSolder" in str(sys.modules[panel.__module__].__file__)
+panel_recorder = MenuRecorder()
+class FakePanel:
+    layout = panel_recorder
+panel.draw(FakePanel(), bpy.context)
+assert panel_recorder.operators == ["object.solder_on_intersection"]
+print("VERIFY: PASS N-panel solder action uses the same operator")
 
 assert bpy.ops.object.solder_on_intersection() == {"FINISHED"}
 ring = bpy.context.object
