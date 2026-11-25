@@ -3,7 +3,9 @@
 Run: blender --background --python tests/verify_addon.py
 """
 import bpy
+import importlib
 import sys
+import types
 
 ADDON_DIR = "D:/VibeCode/blender-plugin/Blender_AutoSolder/addons"
 sys.path.insert(0, ADDON_DIR)
@@ -37,6 +39,37 @@ def assert_new_solder_material(material):
     ]
     assert len(links) == 1
 
+
+def verify_reload_ignores_stale_submodules():
+    global menu_draw, VIEW3D_PT_solder_on_intersection
+    stale_operator_class = type("OBJECT_OT_solder_on_intersection", (), {"bl_idname": "object.solder_on_intersection"})
+    stale_module = types.ModuleType("Blender_AutoSolder.operator")
+    stale_module.OBJECT_OT_solder_on_intersection = stale_operator_class
+    registered = False
+    sys.modules["Blender_AutoSolder.operator"] = stale_module
+    try:
+        reloaded_addon = importlib.reload(addon)
+        reloaded_addon.register()
+        registered = True
+        property_names = {
+            prop.identifier
+            for prop in bpy.ops.object.solder_on_intersection.get_rna_type().properties
+        }
+        assert "resolution" in property_names
+        assert getattr(bpy.types, "OBJECT_OT_solder_on_intersection") is not stale_operator_class
+    finally:
+        if registered:
+            reloaded_addon.unregister()
+        sys.modules["Blender_AutoSolder.operator"] = addon.operator
+    reloaded_addon.geometry = sys.modules["Blender_AutoSolder.geometry"]
+    reloaded_addon.menu = sys.modules["Blender_AutoSolder.menu"]
+    reloaded_addon.panel = sys.modules["Blender_AutoSolder.panel"]
+    menu_draw = reloaded_addon.menu.menu_draw
+    VIEW3D_PT_solder_on_intersection = reloaded_addon.panel.VIEW3D_PT_solder_on_intersection
+    print("VERIFY: PASS reload discards stale addon submodules")
+
+
+verify_reload_ignores_stale_submodules()
 
 addon.register()
 
