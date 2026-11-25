@@ -1,8 +1,10 @@
 import bmesh
 import bpy
+from mathutils.bvhtree import BVHTree
 
 GROUP_NAME = "Blender_AutoSolder"
 DEFAULT_RADIUS = 0.05
+DEFAULT_RESOLUTION = 32
 
 
 def socket_identifier(group, name):
@@ -35,6 +37,29 @@ def is_closed_manifold(obj):
         bm.free()
 
 
+def has_intersection(obj_a, obj_b):
+    depsgraph = bpy.context.evaluated_depsgraph_get()
+    bmeshes = []
+    try:
+        for obj in (obj_a, obj_b):
+            evaluated = obj.evaluated_get(depsgraph)
+            mesh = evaluated.to_mesh()
+            bm = bmesh.new()
+            bmeshes.append((evaluated, mesh, bm))
+            bm.from_mesh(mesh)
+            if not bm.faces:
+                return False
+            bmesh.ops.transform(bm, matrix=obj.matrix_world, verts=bm.verts)
+            bm.normal_update()
+        ta = BVHTree.FromBMesh(bmeshes[0][2])
+        tb = BVHTree.FromBMesh(bmeshes[1][2])
+        return bool(ta.overlap(tb))
+    finally:
+        for evaluated, mesh, bm in bmeshes:
+            bm.free()
+            evaluated.to_mesh_clear()
+
+
 def get_node_group():
     group = bpy.data.node_groups.get(GROUP_NAME)
     if group is not None:
@@ -44,9 +69,11 @@ def get_node_group():
     group.interface.new_socket(name="Object A", in_out="INPUT", socket_type="NodeSocketObject")
     group.interface.new_socket(name="Object B", in_out="INPUT", socket_type="NodeSocketObject")
     radius_socket = group.interface.new_socket(name="Radius", in_out="INPUT", socket_type="NodeSocketFloat")
+    resolution_socket = group.interface.new_socket(name="Resolution", in_out="INPUT", socket_type="NodeSocketInt")
     group.interface.new_socket(name="Material", in_out="INPUT", socket_type="NodeSocketMaterial")
     group.interface.new_socket(name="Geometry", in_out="OUTPUT", socket_type="NodeSocketGeometry")
     radius_socket.default_value = DEFAULT_RADIUS
+    resolution_socket.default_value = DEFAULT_RESOLUTION
 
     nodes = group.nodes
     links = group.links
@@ -92,6 +119,7 @@ def get_node_group():
     links.new(separate.outputs["Selection"], mesh_to_curve.inputs["Mesh"])
     links.new(mesh_to_curve.outputs["Curve"], curve_to_mesh.inputs["Curve"])
     links.new(group_input.outputs["Radius"], circle.inputs["Radius"])
+    links.new(group_input.outputs["Resolution"], circle.inputs["Resolution"])
     links.new(circle.outputs["Curve"], curve_to_mesh.inputs["Profile Curve"])
     links.new(curve_to_mesh.outputs["Mesh"], set_material.inputs["Geometry"])
     links.new(group_input.outputs["Material"], set_material.inputs["Material"])

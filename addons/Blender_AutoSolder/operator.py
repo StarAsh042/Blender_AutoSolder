@@ -1,8 +1,8 @@
 import bpy
-from bpy.props import EnumProperty, FloatProperty
+from bpy.props import EnumProperty, FloatProperty, IntProperty
 from bpy.types import Operator
 
-from .geometry import DEFAULT_RADIUS, get_node_group, is_closed_manifold, socket_identifier
+from .geometry import DEFAULT_RADIUS, DEFAULT_RESOLUTION, get_node_group, has_intersection, is_closed_manifold, socket_identifier
 
 
 def material_items(self, context):
@@ -39,6 +39,7 @@ class OBJECT_OT_solder_on_intersection(Operator):
         min=0.001,
         max=10.0,
     )
+    resolution: IntProperty(name="Resolution", default=DEFAULT_RESOLUTION, min=3, max=128)
     material_name: EnumProperty(name="Material", items=material_items)
 
     @classmethod
@@ -61,6 +62,10 @@ class OBJECT_OT_solder_on_intersection(Operator):
                 return {"CANCELLED"}
 
         object_a, object_b = selected
+        if not has_intersection(object_a, object_b):
+            self.report({"ERROR"}, "The selected meshes do not intersect.")
+            return {"CANCELLED"}
+
         material = bpy.data.materials.get(self.material_name) if self.material_name != 'DEFAULT' else None
         material = material or bpy.data.materials.get("Solder") or create_solder_material()
 
@@ -75,6 +80,7 @@ class OBJECT_OT_solder_on_intersection(Operator):
         getattr(inputs, socket_identifier(group, "Object A")).value = object_a
         getattr(inputs, socket_identifier(group, "Object B")).value = object_b
         getattr(inputs, socket_identifier(group, "Radius")).value = self.radius
+        getattr(inputs, socket_identifier(group, "Resolution")).value = self.resolution
         getattr(inputs, socket_identifier(group, "Material")).value = material
 
         for obj in context.selected_objects:

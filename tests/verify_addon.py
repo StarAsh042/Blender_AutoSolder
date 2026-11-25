@@ -165,6 +165,46 @@ assert bpy.data.materials.get("Solder").as_pointer() == existing_solder_pointer
 assert bpy.data.materials.get("Generated Solder").as_pointer() != existing_solder_pointer
 print("VERIFY: PASS existing Solder material is preserved")
 
+bpy.data.objects.remove(ring, do_unlink=True)
+bpy.ops.object.select_all(action="DESELECT")
+sphere.location = (20, 0, 0)
+bpy.context.view_layer.update()
+cube.select_set(True)
+sphere.select_set(True)
+bpy.context.view_layer.objects.active = cube
+assert operator.poll(bpy.context) is True
+assert bpy.ops.object.solder_on_intersection.poll() is True
+try:
+    rejection_result = bpy.ops.object.solder_on_intersection()
+except RuntimeError as exc:
+    assert "The selected meshes do not intersect." in str(exc)
+else:
+    assert rejection_result == {"CANCELLED"}
+assert bpy.data.objects.get("Solder Intersection") is None
+print("VERIFY: PASS non-intersecting meshes are rejected without creating a ring")
+
+sphere.location = (1.5, 0, 0)
+bpy.context.view_layer.update()
+cube.select_set(True)
+sphere.select_set(True)
+bpy.context.view_layer.objects.active = cube
+assert bpy.ops.object.solder_on_intersection(resolution=8) == {"FINISHED"}
+ring = bpy.context.object
+assert ring.name == "Solder Intersection"
+resolution_id = geometry.socket_identifier(ring.modifiers[0].node_group, "Resolution")
+resolution_inputs = ring.modifiers[0].properties.inputs
+assert getattr(resolution_inputs, resolution_id).value == 8
+ring.update_tag()
+depsgraph.update()
+evaluated = ring.evaluated_get(depsgraph)
+mesh = evaluated.to_mesh()
+resolution_xs = [v.co.x for v in mesh.vertices]
+assert len(resolution_xs) > 0, "resolution=8 ring has no geometry"
+assert all(0.89 <= x <= 1.11 for x in resolution_xs), "resolution=8 ring geometry is invalid"
+evaluated.to_mesh_clear()
+print("VERIFY: PASS resolution property sets modifier input and ring geometry")
+
+bpy.data.objects.remove(ring, do_unlink=True)
 bpy.ops.object.select_all(action="DESELECT")
 assert operator.poll(bpy.context) is False
 assert bpy.ops.object.solder_on_intersection.poll() is False

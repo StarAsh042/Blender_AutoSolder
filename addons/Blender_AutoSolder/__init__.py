@@ -14,7 +14,7 @@ from .operator import OBJECT_OT_solder_on_intersection
 bl_info = {
     "name": "Blender_AutoSolder",
     "author": "StarAsh042",
-    "version": (0, 2, 0),
+    "version": (0, 3, 0),
     "blender": (5, 3, 0),
     "location": "3D Viewport > Right-click > Solder on Intersection",
     "description": "Generate a tubular solder ring along the intersection of two closed meshes.",
