@@ -2,7 +2,7 @@ import bpy
 from bpy.props import EnumProperty, FloatProperty, IntProperty
 from bpy.types import Operator
 
-from .geometry import DEFAULT_RADIUS, DEFAULT_RESOLUTION, get_node_group, has_intersection, is_closed_manifold, socket_identifier
+from .geometry import DEFAULT_CONTACT_ANGLE, DEFAULT_RADIUS, DEFAULT_RESOLUTION, MAX_CONTACT_ANGLE, MIN_CONTACT_ANGLE, get_node_group, has_intersection, is_closed_manifold, socket_identifier
 
 
 def material_items(self, context):
@@ -50,6 +50,13 @@ class OBJECT_OT_solder_on_intersection(Operator):
         max=10.0,
     )
     resolution: IntProperty(name="Resolution", default=DEFAULT_RESOLUTION, min=0, max=128)
+    contact_angle: FloatProperty(
+        name="Contact Angle",
+        description="Angle between the solder surface and the wall at the contact line, in degrees",
+        default=DEFAULT_CONTACT_ANGLE,
+        min=MIN_CONTACT_ANGLE,
+        max=MAX_CONTACT_ANGLE,
+    )
     material_name: EnumProperty(name="Material", items=material_items)
 
     @classmethod
@@ -97,6 +104,7 @@ class OBJECT_OT_solder_on_intersection(Operator):
         getattr(inputs, socket_identifier(group, "Object B")).value = object_b
         getattr(inputs, socket_identifier(group, "Radius")).value = self.radius
         getattr(inputs, socket_identifier(group, "Resolution")).value = self.resolution
+        getattr(inputs, socket_identifier(group, "Contact Angle")).value = self.contact_angle
         getattr(inputs, socket_identifier(group, "Material")).value = material
         result.update_tag()
         context.view_layer.update()
