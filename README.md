@@ -8,6 +8,7 @@
 
 ## 当前状态
 
+0.8.0。焊锡截面是闭合的凹回路，输出水密网格，可见表面为凹弧。可调 Radius、Resolution 与 Contact Angle。Contact Angle 超过两壁夹角允许的上限时自动钳到上限，不会自交。
 
 ## 安装
 
@@ -19,7 +20,7 @@
 2. 同时选中这两个物体。
 3. 选中物体后，在 3D 视图右键菜单选择 Solder on Intersection，或在侧栏 N 面板的 Solder 分类中选择同一操作，也可运行 `bpy.ops.object.solder_on_intersection()`。
 4. 插件生成带几何节点修改器的焊锡环物体。两个输入物体保持不变。
-5. 调用操作后按 F9 可在参数面板调整 Radius、Resolution 和 Material。生成后也可在修改器中调整 Radius、Resolution 和 Material。半径使用世界单位。
+5. 调用操作后按 F9 可在参数面板调整 Radius、Resolution、Contact Angle 和 Material。生成后也可在修改器中调整这四项。半径使用世界单位，Contact Angle 使用度。
 
 ## 运行要求
 
@@ -30,12 +31,13 @@
 
 - 输入必须是闭合流形网格。
 - 端点按曲线自动判断是否封口。
+- 截面是凹回路，接触角由 Contact Angle 给出，超过两壁夹角允许的上限时钳到上限。
 - 半径使用世界单位。
 - 命令位于 3D 视图选中物体后的右键菜单，以及侧栏 N 面板的 Solder 分类。
 
 ## 打包
 
-运行 `python scripts/package_addon.py`。脚本从插件 `bl_info` 读取版本号，写入 `dist/Blender_AutoSolder-<版本>.zip`，当前为 `dist/Blender_AutoSolder-0.7.0.zip`。包内顶层目录名固定为 `Blender_AutoSolder`，与版本号无关。这样新版本覆盖安装时不会留下并存的旧模块，也不会出现同一操作被重复注册。`dist/` 已被 Git 忽略，不进入版本库。
+运行 `python scripts/package_addon.py`。脚本从插件 `bl_info` 读取版本号，写入 `dist/Blender_AutoSolder-<版本>.zip`，当前为 `dist/Blender_AutoSolder-0.8.0.zip`。包内顶层目录名固定为 `Blender_AutoSolder`，与版本号无关。这样新版本覆盖安装时不会留下并存的旧模块，也不会出现同一操作被重复注册。`dist/` 已被 Git 忽略，不进入版本库。
 
 每次提交后，`.githooks/post-commit` 自动运行同一个打包命令。其他克隆先运行 `git config core.hooksPath .githooks`，启用该钩子。
 
@@ -50,9 +52,11 @@ blender --background --python tests/verify_addon.py
 
 脚本创建相交的立方体与球体，执行操作，断言结果几何只落在交界线平面上并带有 Solder 材质。脚本还检查新建 Solder 的金属 Principled BSDF、已有 Solder 不被覆盖、半径调整、截面分辨率、不相交拒绝与非法选择拒绝。
 
+接触角部分按输出网格逐环量测。每环取三个特征点定位圆弧，用最小二乘拟合圆，再由接触点到圆心的距离反算角度。脚本断言拟合角与参数的差小于 2 度，圆弧半径误差小于 1e-3，边界边与非流形边均为 0，面数小于 2000。
+
 ## 已知限制
 
-输入必须是闭合流形网格。当前版本处理两个物体的单条交界线，不模拟润湿角、热变形或焊盘几何。
+输入必须是闭合流形网格。当前版本处理两个物体的单条交界线。截面半径在整圈上保持一致，不支持沿交界线变化的截面。不模拟热变形、焊盘几何与表面张力下的流动。
 
 ## 参与开发
 
