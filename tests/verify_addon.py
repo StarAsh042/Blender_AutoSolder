@@ -4,10 +4,14 @@ Run: blender --background --python tests/verify_addon.py
 """
 import bpy
 import importlib
+import os
+import pathlib
 import sys
 import types
 
-ADDON_DIR = "D:/VibeCode/blender-plugin/Blender_AutoSolder/addons"
+ADDON_DIR = os.environ.get(
+    "ADDON_DIR", str(pathlib.Path(__file__).resolve().parent.parent / "addons")
+)
 sys.path.insert(0, ADDON_DIR)
 import Blender_AutoSolder as addon
 import Blender_AutoSolder.geometry as geometry
