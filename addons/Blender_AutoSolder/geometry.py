@@ -5,7 +5,13 @@ import bpy
 from mathutils.bvhtree import BVHTree
 
 GROUP_NAME = "Blender_AutoSolder"
-SCHEMA_VERSION = 2
+SOCKET_OBJECT_A = "物体 A"
+SOCKET_OBJECT_B = "物体 B"
+SOCKET_RADIUS = "半径"
+SOCKET_RESOLUTION = "截面分段数"
+SOCKET_CONTACT_ANGLE = "接触角"
+SOCKET_MATERIAL = "材质"
+SCHEMA_VERSION = 3
 DEFAULT_RADIUS = 0.05
 DEFAULT_RESOLUTION = 32
 DEFAULT_CONTACT_ANGLE = 40.0
@@ -80,12 +86,12 @@ def get_node_group():
 
     group = bpy.data.node_groups.new(GROUP_NAME, "GeometryNodeTree")
     group["schema_version"] = SCHEMA_VERSION
-    group.interface.new_socket(name="Object A", in_out="INPUT", socket_type="NodeSocketObject")
-    group.interface.new_socket(name="Object B", in_out="INPUT", socket_type="NodeSocketObject")
-    radius_socket = group.interface.new_socket(name="Radius", in_out="INPUT", socket_type="NodeSocketFloat")
-    resolution_socket = group.interface.new_socket(name="Resolution", in_out="INPUT", socket_type="NodeSocketInt")
-    angle_socket = group.interface.new_socket(name="Contact Angle", in_out="INPUT", socket_type="NodeSocketFloat")
-    group.interface.new_socket(name="Material", in_out="INPUT", socket_type="NodeSocketMaterial")
+    group.interface.new_socket(name="物体 A", in_out="INPUT", socket_type="NodeSocketObject")
+    group.interface.new_socket(name="物体 B", in_out="INPUT", socket_type="NodeSocketObject")
+    radius_socket = group.interface.new_socket(name="半径", in_out="INPUT", socket_type="NodeSocketFloat")
+    resolution_socket = group.interface.new_socket(name="截面分段数", in_out="INPUT", socket_type="NodeSocketInt")
+    angle_socket = group.interface.new_socket(name="接触角", in_out="INPUT", socket_type="NodeSocketFloat")
+    group.interface.new_socket(name="材质", in_out="INPUT", socket_type="NodeSocketMaterial")
     group.interface.new_socket(name="Geometry", in_out="OUTPUT", socket_type="NodeSocketGeometry")
     radius_socket.min_value = 0.0
     radius_socket.default_value = DEFAULT_RADIUS
@@ -179,8 +185,8 @@ def get_node_group():
     separate = place(nodes.new("GeometryNodeSeparateGeometry"), world_frame, 40, -80)
     separate.domain = "EDGE"
 
-    links.new(group_input.outputs["Object A"], info_a.inputs["Object"])
-    links.new(group_input.outputs["Object B"], info_b.inputs["Object"])
+    links.new(group_input.outputs[SOCKET_OBJECT_A], info_a.inputs["Object"])
+    links.new(group_input.outputs[SOCKET_OBJECT_B], info_b.inputs["Object"])
     links.new(info_a.outputs["Geometry"], transform_a.inputs["Geometry"])
     links.new(info_b.outputs["Geometry"], transform_b.inputs["Geometry"])
     links.new(info_a.outputs["Location"], transform_a.inputs["Translation"])
@@ -206,7 +212,7 @@ def get_node_group():
     resample = place(nodes.new("GeometryNodeResampleCurve"), junction_frame, 340, 560)
     links.new(separate.outputs["Selection"], mesh_to_curve.inputs["Mesh"])
     links.new(mesh_to_curve.outputs["Curve"], resample.inputs["Curve"])
-    links.new(group_input.outputs["Resolution"], resample.inputs["Count"])
+    links.new(group_input.outputs[SOCKET_RESOLUTION], resample.inputs["Count"])
     seam = mesh_to_curve.outputs["Curve"]
     seam_resampled = resample.outputs["Curve"]
 
@@ -263,8 +269,8 @@ def get_node_group():
         -1.0,
     )
 
-    radius = group_input.outputs["Radius"]
-    contact_angle = math_node(profile_frame, "MULTIPLY", group_input.outputs["Contact Angle"], DEGREES)
+    radius = group_input.outputs[SOCKET_RADIUS]
+    contact_angle = math_node(profile_frame, "MULTIPLY", group_input.outputs[SOCKET_CONTACT_ANGLE], DEGREES)
     angle_limit = math_node(profile_frame, "SUBTRACT", 89.0 * DEGREES, half_angle)
     contact_angle = math_node(
         profile_frame,
@@ -364,7 +370,7 @@ def get_node_group():
 
     set_material = place(nodes.new("GeometryNodeSetMaterial"), output_frame, 40, 120)
     links.new(curve_to_mesh.outputs["Mesh"], set_material.inputs["Geometry"])
-    links.new(group_input.outputs["Material"], set_material.inputs["Material"])
+    links.new(group_input.outputs[SOCKET_MATERIAL], set_material.inputs["Material"])
     links.new(set_material.outputs["Geometry"], group_output.inputs["Geometry"])
 
     for node in nodes:
