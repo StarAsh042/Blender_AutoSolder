@@ -59,8 +59,10 @@ def run_blender_verification():
             env=env,
             capture_output=True,
             text=True,
+            encoding="utf-8",
+            errors="replace",
         )
-        output = result.stdout + result.stderr
+        output = (result.stdout or "") + (result.stderr or "")
         if result.returncode != 0 or "VERIFY: ALL PASS" not in output:
             raise RuntimeError(f"Blender verification failed:\n{output}")
         for line in output.splitlines():
@@ -86,8 +88,10 @@ def verify_zip(archive):
             env=env,
             capture_output=True,
             text=True,
+            encoding="utf-8",
+            errors="replace",
         )
-        output = result.stdout + result.stderr
+        output = (result.stdout or "") + (result.stderr or "")
         if result.returncode != 0 or "ZIP_VERIFY: ALL PASS" not in output:
             raise RuntimeError(f"Zip installation verification failed:\n{output}")
     print("REGRESSION: installed zip exposes the solder operator")
