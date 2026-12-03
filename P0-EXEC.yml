@@ -1,5 +1,5 @@
 version: 1
-summary: { total: 12, passed: 12, failed: 0 }
+summary: { total: 13, passed: 13, failed: 0 }
 checks:
   - id: C1
     assert: "ruff 静态检查干净"
@@ -72,4 +72,10 @@ checks:
     run: "grep -n 'SCHEMA_VERSION' addons/Blender_AutoSolder/geometry.py"
     expect: "SCHEMA_VERSION = 3"
     measured: "SCHEMA_VERSION = 3"
+    result: pass
+  - id: C13
+    assert: "远端 CI 四个 job 全绿"
+    run: "gh pr checks 9"
+    expect: "python / blender / security / ci 全部 pass"
+    measured: "python pass 12s, security pass 6s, blender pass 39s, ci pass 2s (run 47119189899)"
     result: pass
