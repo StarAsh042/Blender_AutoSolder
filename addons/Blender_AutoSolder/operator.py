@@ -6,7 +6,7 @@ from .geometry import DEFAULT_CONTACT_ANGLE, DEFAULT_RADIUS, DEFAULT_RESOLUTION,
 
 
 def material_items(self, context):
-    return [('DEFAULT', 'Default (Solder)', 'Use the default Solder material')] + [(m.name, m.name, '') for m in bpy.data.materials]
+    return [('DEFAULT', '默认（焊锡）', '使用默认焊锡材质。')] + [(m.name, m.name, '') for m in bpy.data.materials]
 
 
 def create_solder_material():
@@ -39,25 +39,25 @@ def find_existing_ring(object_a, object_b):
 
 class OBJECT_OT_solder_on_intersection(Operator):
     bl_idname = "object.solder_on_intersection"
-    bl_label = "Solder on Intersection"
-    bl_description = "Create a solder ring along the intersection of two selected closed meshes"
+    bl_label = "交界线焊锡"
+    bl_description = "沿两个选中的闭合网格的交界线创建焊锡环。"
     bl_options = {"REGISTER", "UNDO"}
 
     radius: FloatProperty(
-        name="Radius",
+        name="半径",
         default=DEFAULT_RADIUS,
         min=0.0,
         max=10.0,
     )
-    resolution: IntProperty(name="Resolution", default=DEFAULT_RESOLUTION, min=0, max=128)
+    resolution: IntProperty(name="截面分段数", default=DEFAULT_RESOLUTION, min=0, max=128)
     contact_angle: FloatProperty(
-        name="Contact Angle",
-        description="Angle between the solder surface and the wall at the contact line, in degrees",
+        name="接触角",
+        description="焊锡表面与壁面在接触线处的夹角，单位为度。",
         default=DEFAULT_CONTACT_ANGLE,
         min=MIN_CONTACT_ANGLE,
         max=MAX_CONTACT_ANGLE,
     )
-    material_name: EnumProperty(name="Material", items=material_items)
+    material_name: EnumProperty(name="材质", items=material_items)
 
     @classmethod
     def poll(cls, context):
@@ -70,17 +70,17 @@ class OBJECT_OT_solder_on_intersection(Operator):
     def execute(self, context):
         selected = list(context.selected_objects)
         if len(selected) != 2 or any(obj.type != "MESH" for obj in selected):
-            self.report({"ERROR"}, "Select exactly two mesh objects.")
+            self.report({"ERROR"}, "请选择恰好两个网格物体。")
             return {"CANCELLED"}
 
         for obj in selected:
             if not is_closed_manifold(obj):
-                self.report({"ERROR"}, f"{obj.name} is not a closed manifold mesh.")
+                self.report({"ERROR"}, f"{obj.name} 不是闭合流形网格。")
                 return {"CANCELLED"}
 
         object_a, object_b = selected
         if not has_intersection(object_a, object_b):
-            self.report({"ERROR"}, "The selected meshes do not intersect.")
+            self.report({"ERROR"}, "所选网格没有相交。")
             return {"CANCELLED"}
 
         material = bpy.data.materials.get(self.material_name) if self.material_name != 'DEFAULT' else None
@@ -94,18 +94,18 @@ class OBJECT_OT_solder_on_intersection(Operator):
             result["solder_object_a"] = object_a.name
             result["solder_object_b"] = object_b.name
 
-        modifier = result.modifiers.get("Solder Ring")
+        modifier = result.modifiers.get("焊锡环")
         if modifier is None:
-            modifier = result.modifiers.new("Solder Ring", "NODES")
+            modifier = result.modifiers.new("焊锡环", "NODES")
         group = get_node_group()
         modifier.node_group = group
         inputs = modifier.properties.inputs
-        getattr(inputs, socket_identifier(group, "Object A")).value = object_a
-        getattr(inputs, socket_identifier(group, "Object B")).value = object_b
-        getattr(inputs, socket_identifier(group, "Radius")).value = self.radius
-        getattr(inputs, socket_identifier(group, "Resolution")).value = self.resolution
-        getattr(inputs, socket_identifier(group, "Contact Angle")).value = self.contact_angle
-        getattr(inputs, socket_identifier(group, "Material")).value = material
+        getattr(inputs, socket_identifier(group, "物体 A")).value = object_a
+        getattr(inputs, socket_identifier(group, "物体 B")).value = object_b
+        getattr(inputs, socket_identifier(group, "半径")).value = self.radius
+        getattr(inputs, socket_identifier(group, "截面分段数")).value = self.resolution
+        getattr(inputs, socket_identifier(group, "接触角")).value = self.contact_angle
+        getattr(inputs, socket_identifier(group, "材质")).value = material
         result.update_tag()
         context.view_layer.update()
 

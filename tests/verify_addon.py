@@ -17,6 +17,7 @@ ADDON_DIR = os.environ.get(
 sys.path.insert(0, ADDON_DIR)
 import Blender_AutoSolder as addon
 import Blender_AutoSolder.geometry as geometry
+import Blender_AutoSolder.operator as solder_operator
 from Blender_AutoSolder.menu import menu_draw
 from Blender_AutoSolder.panel import VIEW3D_PT_solder_on_intersection
 
@@ -123,7 +124,18 @@ print("VERIFY: PASS solder action emitted by object context menu")
 panel = VIEW3D_PT_solder_on_intersection
 assert panel.bl_space_type == "VIEW_3D"
 assert panel.bl_region_type == "UI"
-assert panel.bl_category == "Solder"
+assert panel.bl_category == "焊锡"
+group_frames = [node.label for node in geometry.get_node_group().nodes if node.type == "FRAME"]
+assert group_frames and all(
+    any("\u4e00" <= ch <= "\u9fff" for ch in label) for label in group_frames
+), f"every node frame label must be Chinese, got {group_frames}"
+operator_props = bpy.ops.object.solder_on_intersection.get_rna_type().properties
+assert bpy.types.OBJECT_OT_solder_on_intersection.bl_description == "沿两个选中的闭合网格的交界线创建焊锡环。"
+assert bpy.types.OBJECT_OT_solder_on_intersection.bl_label == "交界线焊锡"
+assert operator_props["contact_angle"].description == "焊锡表面与壁面在接触线处的夹角，单位为度。"
+material_enum = solder_operator.material_items(None, None)
+assert material_enum[0] == ("DEFAULT", "默认（焊锡）", "使用默认焊锡材质。"), material_enum[0]
+print("VERIFY: PASS operator labels, descriptions and enum text are localized")
 assert issubclass(panel, bpy.types.Panel)
 assert "Blender_AutoSolder" in str(sys.modules[panel.__module__].__file__)
 panel_recorder = MenuRecorder()
@@ -149,8 +161,19 @@ interface_item_by_name = {
     for item in group.interface.items_tree
     if item.item_type == "SOCKET"
 }
-assert interface_item_by_name["Radius"].min_value == 0.0
-assert interface_item_by_name["Resolution"].min_value == 0
+assert interface_item_by_name[geometry.SOCKET_RADIUS].min_value == 0.0
+assert interface_item_by_name[geometry.SOCKET_RESOLUTION].min_value == 0
+assert all(
+    any("\u4e00" <= ch <= "\u9fff" for ch in item.name)
+    for item in group.interface.items_tree
+    if item.item_type == "SOCKET"
+), "every node group socket name must be Chinese"
+assert all(
+    any("\u4e00" <= ch <= "\u9fff" for ch in item.description)
+    for item in group.interface.items_tree
+    if item.item_type == "SOCKET" and item.in_out == "INPUT"
+), "every node group input socket needs a Chinese description"
+print("VERIFY: PASS node group sockets and descriptions are localized")
 solder_material = bpy.data.materials.get("Solder")
 assert_new_solder_material(solder_material)
 print("VERIFY: PASS new Solder material Principled BSDF settings and output link")
@@ -163,8 +186,8 @@ bpy.context.view_layer.objects.active = cube
 assert bpy.ops.object.solder_on_intersection(radius=-1, resolution=-1) == {"FINISHED"}
 ring = bpy.context.object
 inputs = ring.modifiers[0].properties.inputs
-radius_id = geometry.socket_identifier(ring.modifiers[0].node_group, "Radius")
-resolution_id = geometry.socket_identifier(ring.modifiers[0].node_group, "Resolution")
+radius_id = geometry.socket_identifier(ring.modifiers[0].node_group, geometry.SOCKET_RADIUS)
+resolution_id = geometry.socket_identifier(ring.modifiers[0].node_group, geometry.SOCKET_RESOLUTION)
 assert getattr(inputs, radius_id).value >= 0
 assert getattr(inputs, resolution_id).value >= 0
 print("VERIFY: PASS negative radius and resolution are clamped to nonnegative modifier inputs")
@@ -198,8 +221,8 @@ ring = bpy.context.object
 assert ring.name == "Solder Intersection"
 assert [m.type for m in ring.modifiers] == ["NODES"]
 
-radius_id = geometry.socket_identifier(ring.modifiers[0].node_group, "Radius")
-material_id = geometry.socket_identifier(ring.modifiers[0].node_group, "Material")
+radius_id = geometry.socket_identifier(ring.modifiers[0].node_group, geometry.SOCKET_RADIUS)
+material_id = geometry.socket_identifier(ring.modifiers[0].node_group, geometry.SOCKET_MATERIAL)
 inputs = ring.modifiers[0].properties.inputs
 assert abs(getattr(inputs, radius_id).value - 0.1) < 1e-6
 assert getattr(inputs, material_id).value == chosen_material
@@ -222,7 +245,7 @@ bpy.context.view_layer.objects.active = cube
 assert bpy.ops.object.solder_on_intersection.poll() is True
 assert bpy.ops.object.solder_on_intersection() == {"FINISHED"}
 ring = bpy.context.object
-fallback_material_id = geometry.socket_identifier(ring.modifiers[0].node_group, "Material")
+fallback_material_id = geometry.socket_identifier(ring.modifiers[0].node_group, geometry.SOCKET_MATERIAL)
 fallback_inputs = ring.modifiers[0].properties.inputs
 assert getattr(fallback_inputs, fallback_material_id).value == solder_material
 print("VERIFY: PASS default Solder material fallback")
@@ -245,7 +268,7 @@ sphere.select_set(True)
 bpy.context.view_layer.objects.active = cube
 assert bpy.ops.object.solder_on_intersection() == {"FINISHED"}
 ring = bpy.context.object
-material_id = geometry.socket_identifier(ring.modifiers[0].node_group, "Material")
+material_id = geometry.socket_identifier(ring.modifiers[0].node_group, geometry.SOCKET_MATERIAL)
 inputs = ring.modifiers[0].properties.inputs
 assert getattr(inputs, material_id).value == existing_solder
 assert existing_principled.inputs["Metallic"].default_value == 0.125
@@ -266,7 +289,7 @@ assert bpy.ops.object.solder_on_intersection.poll() is True
 try:
     rejection_result = bpy.ops.object.solder_on_intersection()
 except RuntimeError as exc:
-    assert "The selected meshes do not intersect." in str(exc)
+    assert "所选网格没有相交。" in str(exc)
 else:
     assert rejection_result == {"CANCELLED"}
 assert bpy.data.objects.get("Solder Intersection") is None
@@ -280,7 +303,7 @@ bpy.context.view_layer.objects.active = cube
 assert bpy.ops.object.solder_on_intersection(resolution=8) == {"FINISHED"}
 ring = bpy.context.object
 assert ring.name == "Solder Intersection"
-resolution_id = geometry.socket_identifier(ring.modifiers[0].node_group, "Resolution")
+resolution_id = geometry.socket_identifier(ring.modifiers[0].node_group, geometry.SOCKET_RESOLUTION)
 resolution_inputs = ring.modifiers[0].properties.inputs
 assert getattr(resolution_inputs, resolution_id).value == 8
 ring.update_tag()
@@ -311,7 +334,7 @@ assert bpy.ops.object.solder_on_intersection(radius=0.2) == {"FINISHED"}
 assert len([o for o in bpy.data.objects if o.name.startswith("Solder Intersection")]) == 1
 assert bpy.context.object == ring
 redo_inputs = ring.modifiers[0].properties.inputs
-redo_radius_id = geometry.socket_identifier(ring.modifiers[0].node_group, "Radius")
+redo_radius_id = geometry.socket_identifier(ring.modifiers[0].node_group, geometry.SOCKET_RADIUS)
 assert abs(getattr(redo_inputs, redo_radius_id).value - 0.2) < 1e-6
 ring.update_tag()
 depsgraph.update()
@@ -450,7 +473,7 @@ profile_group = geometry.get_node_group()
 angle_socket = next(
     item
     for item in profile_group.interface.items_tree
-    if getattr(item, "in_out", None) == "INPUT" and item.name == "Contact Angle"
+    if getattr(item, "in_out", None) == "INPUT" and item.name == geometry.SOCKET_CONTACT_ANGLE
 )
 assert abs(angle_socket.min_value - geometry.MIN_CONTACT_ANGLE) < 1e-6
 assert abs(angle_socket.max_value - geometry.MAX_CONTACT_ANGLE) < 1e-6
