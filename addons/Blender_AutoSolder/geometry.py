@@ -86,13 +86,20 @@ def get_node_group():
 
     group = bpy.data.node_groups.new(GROUP_NAME, "GeometryNodeTree")
     group["schema_version"] = SCHEMA_VERSION
-    group.interface.new_socket(name="物体 A", in_out="INPUT", socket_type="NodeSocketObject")
-    group.interface.new_socket(name="物体 B", in_out="INPUT", socket_type="NodeSocketObject")
+    socket_a = group.interface.new_socket(name="物体 A", in_out="INPUT", socket_type="NodeSocketObject")
+    socket_b = group.interface.new_socket(name="物体 B", in_out="INPUT", socket_type="NodeSocketObject")
     radius_socket = group.interface.new_socket(name="半径", in_out="INPUT", socket_type="NodeSocketFloat")
     resolution_socket = group.interface.new_socket(name="截面分段数", in_out="INPUT", socket_type="NodeSocketInt")
     angle_socket = group.interface.new_socket(name="接触角", in_out="INPUT", socket_type="NodeSocketFloat")
-    group.interface.new_socket(name="材质", in_out="INPUT", socket_type="NodeSocketMaterial")
-    group.interface.new_socket(name="Geometry", in_out="OUTPUT", socket_type="NodeSocketGeometry")
+    material_socket = group.interface.new_socket(name="材质", in_out="INPUT", socket_type="NodeSocketMaterial")
+    geometry_socket = group.interface.new_socket(name="几何", in_out="OUTPUT", socket_type="NodeSocketGeometry")
+    socket_a.description = "参与计算的两个闭合网格中的第一个。"
+    socket_b.description = "参与计算的两个闭合网格中的第二个。"
+    radius_socket.description = "焊锡剖面圆弧的半径。"
+    resolution_socket.description = "沿交界线方向的分段数，越大越平滑。"
+    angle_socket.description = "焊锡表面与壁面在接触线处的夹角，单位为度。"
+    material_socket.description = "焊锡环使用的材质。"
+    geometry_socket.description = "生成的焊锡环网格。"
     radius_socket.min_value = 0.0
     radius_socket.default_value = DEFAULT_RADIUS
     resolution_socket.min_value = 0
@@ -103,12 +110,12 @@ def get_node_group():
 
     nodes = group.nodes
     links = group.links
-    input_frame = add_frame(nodes, "Inputs", (0.20, 0.32, 0.48), -1020, 400, 240, 420)
-    world_frame = add_frame(nodes, "World Space Geometry", (0.24, 0.40, 0.30), -700, 400, 900, 800)
-    junction_frame = add_frame(nodes, "Junction Curve", (0.46, 0.30, 0.18), 260, 400, 900, 900)
-    profile_frame = add_frame(nodes, "Solder Profile", (0.46, 0.22, 0.34), 1240, 400, 1240, 1600)
-    ring_frame = add_frame(nodes, "Solder Ring", (0.52, 0.26, 0.30), 2560, 400, 520, 520)
-    output_frame = add_frame(nodes, "Output", (0.28, 0.28, 0.28), 3160, 400, 220, 200)
+    input_frame = add_frame(nodes, "输入", (0.20, 0.32, 0.48), -1020, 400, 240, 420)
+    world_frame = add_frame(nodes, "世界坐标几何", (0.24, 0.40, 0.30), -700, 400, 900, 800)
+    junction_frame = add_frame(nodes, "交界线", (0.46, 0.30, 0.18), 260, 400, 900, 900)
+    profile_frame = add_frame(nodes, "焊锡截面", (0.46, 0.22, 0.34), 1240, 400, 1240, 1600)
+    ring_frame = add_frame(nodes, "焊锡环", (0.52, 0.26, 0.30), 2560, 400, 520, 520)
+    output_frame = add_frame(nodes, "输出", (0.28, 0.28, 0.28), 3160, 400, 220, 200)
     frames = {
         input_frame: (-1020, 400),
         world_frame: (-700, 400),
@@ -371,7 +378,7 @@ def get_node_group():
     set_material = place(nodes.new("GeometryNodeSetMaterial"), output_frame, 40, 120)
     links.new(curve_to_mesh.outputs["Mesh"], set_material.inputs["Geometry"])
     links.new(group_input.outputs[SOCKET_MATERIAL], set_material.inputs["Material"])
-    links.new(set_material.outputs["Geometry"], group_output.inputs["Geometry"])
+    links.new(set_material.outputs["Geometry"], group_output.inputs["几何"])
 
     for node in nodes:
         node.parent = None

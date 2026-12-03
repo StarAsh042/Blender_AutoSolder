@@ -6,7 +6,7 @@ from .geometry import DEFAULT_CONTACT_ANGLE, DEFAULT_RADIUS, DEFAULT_RESOLUTION,
 
 
 def material_items(self, context):
-    return [('DEFAULT', 'Default (Solder)', 'Use the default Solder material')] + [(m.name, m.name, '') for m in bpy.data.materials]
+    return [('DEFAULT', '默认（焊锡）', '使用默认焊锡材质。')] + [(m.name, m.name, '') for m in bpy.data.materials]
 
 
 def create_solder_material():
@@ -40,7 +40,7 @@ def find_existing_ring(object_a, object_b):
 class OBJECT_OT_solder_on_intersection(Operator):
     bl_idname = "object.solder_on_intersection"
     bl_label = "交界线焊锡"
-    bl_description = "Create a solder ring along the intersection of two selected closed meshes"
+    bl_description = "沿两个选中的闭合网格的交界线创建焊锡环。"
     bl_options = {"REGISTER", "UNDO"}
 
     radius: FloatProperty(
@@ -52,7 +52,7 @@ class OBJECT_OT_solder_on_intersection(Operator):
     resolution: IntProperty(name="截面分段数", default=DEFAULT_RESOLUTION, min=0, max=128)
     contact_angle: FloatProperty(
         name="接触角",
-        description="Angle between the solder surface and the wall at the contact line, in degrees",
+        description="焊锡表面与壁面在接触线处的夹角，单位为度。",
         default=DEFAULT_CONTACT_ANGLE,
         min=MIN_CONTACT_ANGLE,
         max=MAX_CONTACT_ANGLE,
@@ -94,9 +94,9 @@ class OBJECT_OT_solder_on_intersection(Operator):
             result["solder_object_a"] = object_a.name
             result["solder_object_b"] = object_b.name
 
-        modifier = result.modifiers.get("Solder Ring")
+        modifier = result.modifiers.get("焊锡环")
         if modifier is None:
-            modifier = result.modifiers.new("Solder Ring", "NODES")
+            modifier = result.modifiers.new("焊锡环", "NODES")
         group = get_node_group()
         modifier.node_group = group
         inputs = modifier.properties.inputs

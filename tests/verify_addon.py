@@ -17,6 +17,7 @@ ADDON_DIR = os.environ.get(
 sys.path.insert(0, ADDON_DIR)
 import Blender_AutoSolder as addon
 import Blender_AutoSolder.geometry as geometry
+import Blender_AutoSolder.operator as solder_operator
 from Blender_AutoSolder.menu import menu_draw
 from Blender_AutoSolder.panel import VIEW3D_PT_solder_on_intersection
 
@@ -124,6 +125,17 @@ panel = VIEW3D_PT_solder_on_intersection
 assert panel.bl_space_type == "VIEW_3D"
 assert panel.bl_region_type == "UI"
 assert panel.bl_category == "焊锡"
+group_frames = [node.label for node in geometry.get_node_group().nodes if node.type == "FRAME"]
+assert group_frames and all(
+    any("\u4e00" <= ch <= "\u9fff" for ch in label) for label in group_frames
+), f"every node frame label must be Chinese, got {group_frames}"
+operator_props = bpy.ops.object.solder_on_intersection.get_rna_type().properties
+assert bpy.types.OBJECT_OT_solder_on_intersection.bl_description == "沿两个选中的闭合网格的交界线创建焊锡环。"
+assert bpy.types.OBJECT_OT_solder_on_intersection.bl_label == "交界线焊锡"
+assert operator_props["contact_angle"].description == "焊锡表面与壁面在接触线处的夹角，单位为度。"
+material_enum = solder_operator.material_items(None, None)
+assert material_enum[0] == ("DEFAULT", "默认（焊锡）", "使用默认焊锡材质。"), material_enum[0]
+print("VERIFY: PASS operator labels, descriptions and enum text are localized")
 assert issubclass(panel, bpy.types.Panel)
 assert "Blender_AutoSolder" in str(sys.modules[panel.__module__].__file__)
 panel_recorder = MenuRecorder()
@@ -151,6 +163,17 @@ interface_item_by_name = {
 }
 assert interface_item_by_name[geometry.SOCKET_RADIUS].min_value == 0.0
 assert interface_item_by_name[geometry.SOCKET_RESOLUTION].min_value == 0
+assert all(
+    any("\u4e00" <= ch <= "\u9fff" for ch in item.name)
+    for item in group.interface.items_tree
+    if item.item_type == "SOCKET"
+), "every node group socket name must be Chinese"
+assert all(
+    any("\u4e00" <= ch <= "\u9fff" for ch in item.description)
+    for item in group.interface.items_tree
+    if item.item_type == "SOCKET" and item.in_out == "INPUT"
+), "every node group input socket needs a Chinese description"
+print("VERIFY: PASS node group sockets and descriptions are localized")
 solder_material = bpy.data.materials.get("Solder")
 assert_new_solder_material(solder_material)
 print("VERIFY: PASS new Solder material Principled BSDF settings and output link")
