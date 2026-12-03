@@ -46,4 +46,6 @@ REGRESSION: ALL PASS in 5.02s
 
 新增两条回归守卫，锁住 socket 名与描述全中文、frame 标签全中文、operator 文案与枚举首项。
 
+远端 CI 在 `c519893` 上四绿：`python` 9s、`blender` 38s、`security` 5s、`ci` 3s。
+
 [![](https://img.shields.io/badge/powered_by-dsh-4D6BFE?style=flat-square&logo=deepseek&logoColor=white)](https://github.com/deepseek-ai/deepseek-harness)
