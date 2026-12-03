@@ -17,7 +17,7 @@ checks:
     assert: "Blender 回归全过"
     run: "python scripts/run_regression.py"
     expect: "stdout 含 REGRESSION: ALL PASS"
-    measured: "REGRESSION: ALL PASS in 4.87s"
+    measured: "REGRESSION: ALL PASS in 4.71s"
     result: pass
   - id: C4
     assert: "节点组输出 socket 名中文化"
@@ -59,7 +59,7 @@ checks:
     assert: "闭合凹截面水密且拟合角达标"
     run: "回归断言 closed concave profile stays watertight"
     expect: "boundary 0，error < 2 度"
-    measured: "faces [360,360,360]，angle error (0.06, 0.07, 0.119)，radius error (5.5e-05, 8.4e-05, 0.00029)"
+    measured: "faces [360,360,360]，angle error (0.06, 0.07, 0.122)，radius error (5.6e-05, 8.6e-05, 0.000307)"
     result: pass
   - id: C11
     assert: "打包通过并产出 zip"
@@ -77,5 +77,5 @@ checks:
     assert: "远端 CI 四个 job 全绿"
     run: "gh pr checks 9"
     expect: "python / blender / security / ci 全部 pass"
-    measured: "python pass 12s, security pass 6s, blender pass 39s, ci pass 2s (run 47119189899)"
+    measured: "python pass 18s, security pass 11s, blender pass 33s, ci pass 2s (run 47119908539, head 5dc78d4)"
     result: pass
