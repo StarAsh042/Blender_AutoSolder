@@ -11,7 +11,7 @@ SOCKET_RADIUS = "半径"
 SOCKET_RESOLUTION = "截面分段数"
 SOCKET_CONTACT_ANGLE = "接触角"
 SOCKET_MATERIAL = "材质"
-SCHEMA_VERSION = 3
+SCHEMA_VERSION = 4
 DEFAULT_RADIUS = 0.05
 DEFAULT_RESOLUTION = 32
 DEFAULT_CONTACT_ANGLE = 40.0
@@ -161,15 +161,49 @@ def get_node_group():
     def vector_math(frame, operation, operand_a, operand_b=None):
         node = place(nodes.new("ShaderNodeVectorMath"), frame)
         node.operation = operation
-        for index, operand in enumerate((operand_a, operand_b)):
-            if operand is None:
-                continue
-            links.new(operand, node.inputs[index])
+        # Vector Math has Vector inputs at 0/1/2 and Scale at 3.
+        index = 3 if operation == "SCALE" else 1
+        links.new(operand_a, node.inputs[0])
+        if operand_b is not None:
+            links.new(operand_b, node.inputs[index])
         return node
 
     def switch_vector(frame, condition, if_true, if_false):
         node = place(nodes.new("GeometryNodeSwitch"), frame)
         node.input_type = "VECTOR"
+        links.new(condition, node.inputs["Switch"])
+        links.new(if_true, node.inputs["True"])
+        links.new(if_false, node.inputs["False"])
+        return node.outputs[0]
+
+    def store_attr(frame, geometry, name, value, data_type="FLOAT"):
+        node = place(nodes.new("GeometryNodeStoreNamedAttribute"), frame)
+        node.data_type = data_type
+        node.domain = "POINT"
+        node.inputs["Name"].default_value = name
+        links.new(geometry, node.inputs["Geometry"])
+        links.new(value, node.inputs["Value"])
+        return node.outputs["Geometry"]
+
+    def named_attr(frame, name, data_type="FLOAT"):
+        node = place(nodes.new("GeometryNodeInputNamedAttribute"), frame)
+        node.data_type = data_type
+        node.inputs["Name"].default_value = name
+        return node.outputs["Attribute"]
+
+    def sample_seam(frame, geometry, name, data_type, index):
+        node = place(nodes.new("GeometryNodeSampleIndex"), frame)
+        node.data_type = data_type
+        node.domain = "POINT"
+        node.clamp = False
+        links.new(geometry, node.inputs["Geometry"])
+        links.new(index, node.inputs["Index"])
+        links.new(named_attr(frame, name, data_type), node.inputs["Value"])
+        return node.outputs["Value"]
+
+    def switch_float(frame, condition, if_true, if_false):
+        node = place(nodes.new("GeometryNodeSwitch"), frame)
+        node.input_type = "FLOAT"
         links.new(condition, node.inputs["Switch"])
         links.new(if_true, node.inputs["True"])
         links.new(if_false, node.inputs["False"])
@@ -220,163 +254,158 @@ def get_node_group():
     links.new(separate.outputs["Selection"], mesh_to_curve.inputs["Mesh"])
     links.new(mesh_to_curve.outputs["Curve"], resample.inputs["Curve"])
     links.new(group_input.outputs[SOCKET_RESOLUTION], resample.inputs["Count"])
-    seam = mesh_to_curve.outputs["Curve"]
-    seam_resampled = resample.outputs["Curve"]
+    seam = resample.outputs["Curve"]
 
-    sample_curve = place(nodes.new("GeometryNodeSampleCurve"), junction_frame, 640, 560)
-    sample_curve.mode = "FACTOR"
-    sample_curve.inputs["Factor"].default_value = 0.5
-    links.new(seam, sample_curve.inputs["Curves"])
-    seam_midpoint = sample_curve.outputs["Position"]
-    seam_tangent = sample_curve.outputs["Tangent"]
+    # Per-seam-point fields: sample normals and compute the wedge geometry at
+    # each junction point instead of one factor=0.5 sample for the whole seam.
+    tangent_field = place(nodes.new("GeometryNodeInputTangent"), junction_frame, 40, 920).outputs["Tangent"]
+    pattern_position = position_field
+    normal_a = surface_normal(junction_frame, transform_a.outputs["Geometry"], pattern_position)
+    normal_b = surface_normal(junction_frame, transform_b.outputs["Geometry"], pattern_position)
 
-    normal_a = surface_normal(junction_frame, transform_a.outputs["Geometry"], seam_midpoint)
-    normal_b = surface_normal(junction_frame, transform_b.outputs["Geometry"], seam_midpoint)
+    dot_raw = vector_math(junction_frame, "DOT_PRODUCT", normal_a, normal_b).outputs["Value"]
+    dot_clamped = math_node(junction_frame, "MINIMUM", math_node(junction_frame, "MAXIMUM", dot_raw, -1.0), 1.0)
+    wedge = math_node(junction_frame, "ARCCOSINE", dot_clamped)
+    half_angle = math_node(junction_frame, "MULTIPLY", math_node(junction_frame, "SUBTRACT", math.pi, wedge), 0.5)
 
-    normal_dot = vector_math(junction_frame, "DOT_PRODUCT", normal_a, normal_b).outputs["Value"]
-    normal_dot_clamped = math_node(
-        junction_frame,
-        "MINIMUM",
-        math_node(junction_frame, "MAXIMUM", normal_dot, -1.0),
-        1.0,
-    )
-    wedge_angle = math_node(junction_frame, "ARCCOSINE", normal_dot_clamped)
-    half_angle = math_node(
-        junction_frame,
-        "MULTIPLY",
-        math_node(junction_frame, "SUBTRACT", math.pi, wedge_angle),
-        0.5,
-    )
-
-    tangent_cross = vector_math(junction_frame, "CROSS_PRODUCT", seam_tangent, normal_a)
-    tangent_cross_normal = vector_math(junction_frame, "NORMALIZE", tangent_cross.outputs["Vector"])
+    tangent_cross = vector_math(junction_frame, "CROSS_PRODUCT", tangent_field, normal_a)
+    tangent_cross_n = vector_math(junction_frame, "NORMALIZE", tangent_cross.outputs["Vector"])
     toward_b_raw = vector_math(
         junction_frame,
         "SUBTRACT",
         normal_b,
-        vector_math(
-            junction_frame,
-            "MULTIPLY",
-            normal_a,
-            combine_xyz(junction_frame, normal_dot, normal_dot, normal_dot),
-        ).outputs["Vector"],
+        vector_math(junction_frame, "SCALE", normal_a, dot_clamped).outputs["Vector"],
     )
     toward_b = vector_math(junction_frame, "NORMALIZE", toward_b_raw.outputs["Vector"])
-    profile_facing = vector_math(
-        junction_frame,
-        "DOT_PRODUCT",
-        tangent_cross_normal.outputs["Vector"],
-        toward_b.outputs["Vector"],
-    ).outputs["Value"]
-    facing_positive = math_node(junction_frame, "GREATER_THAN", profile_facing, 0.0)
-    profile_flip = math_node(
-        junction_frame,
-        "ADD",
-        math_node(junction_frame, "MULTIPLY", facing_positive, 2.0),
-        -1.0,
-    )
+    facing = vector_math(junction_frame, "DOT_PRODUCT", tangent_cross_n.outputs["Vector"], toward_b.outputs["Vector"]).outputs["Value"]
+    facing_bool = math_node(junction_frame, "GREATER_THAN", facing, 0.0)
+    profile_flip = math_node(junction_frame, "ADD", math_node(junction_frame, "MULTIPLY", facing_bool, 2.0), -1.0)
 
     radius = group_input.outputs[SOCKET_RADIUS]
-    contact_angle = math_node(profile_frame, "MULTIPLY", group_input.outputs[SOCKET_CONTACT_ANGLE], DEGREES)
-    angle_limit = math_node(profile_frame, "SUBTRACT", 89.0 * DEGREES, half_angle)
-    contact_angle = math_node(
-        profile_frame,
+    contact_angle = math_node(junction_frame, "MULTIPLY", group_input.outputs[SOCKET_CONTACT_ANGLE], DEGREES)
+    angle_limit = math_node(junction_frame, "SUBTRACT", 89.0 * DEGREES, half_angle)
+    theta = math_node(
+        junction_frame,
         "MAXIMUM",
-        math_node(profile_frame, "MINIMUM", contact_angle, angle_limit),
+        math_node(junction_frame, "MINIMUM", contact_angle, angle_limit),
         1.0 * DEGREES,
     )
-    wedge_sine = math_node(profile_frame, "SINE", half_angle)
-    near_apex_sine = math_node(profile_frame, "MAXIMUM", wedge_sine, MIN_WEDGE_SINE)
-    arc_center_distance = math_node(
-        profile_frame,
+    sine_half = math_node(junction_frame, "SINE", half_angle)
+    sine_safe = math_node(junction_frame, "MAXIMUM", sine_half, MIN_WEDGE_SINE)
+    center_distance = math_node(
+        junction_frame,
         "DIVIDE",
-        math_node(profile_frame, "MULTIPLY", radius, math_node(profile_frame, "COSINE", contact_angle)),
-        near_apex_sine,
+        math_node(junction_frame, "MULTIPLY", radius, math_node(junction_frame, "COSINE", theta)),
+        sine_safe,
     )
     wall_reach = math_node(
-        profile_frame,
+        junction_frame,
         "DIVIDE",
-        math_node(
-            profile_frame,
-            "MULTIPLY",
-            radius,
-            math_node(profile_frame, "COSINE", math_node(profile_frame, "ADD", contact_angle, half_angle)),
-        ),
-        near_apex_sine,
+        math_node(junction_frame, "MULTIPLY", radius, math_node(junction_frame, "COSINE", math_node(junction_frame, "ADD", theta, half_angle))),
+        sine_safe,
     )
-    arc_center_u = math_node(profile_frame, "MULTIPLY", arc_center_distance, wedge_sine)
-    arc_center_v = math_node(profile_frame, "MULTIPLY", arc_center_distance, math_node(profile_frame, "COSINE", half_angle))
-    arc_start = math_node(profile_frame, "ADD", math.pi, contact_angle)
-    arc_end = math_node(
-        profile_frame,
-        "SUBTRACT",
-        math_node(profile_frame, "SUBTRACT", TWO_PI, math_node(profile_frame, "MULTIPLY", 2.0, half_angle)),
-        contact_angle,
-    )
-    double_angle = math_node(profile_frame, "MULTIPLY", 2.0, half_angle)
-    double_sine = math_node(profile_frame, "SINE", double_angle)
-    double_cosine = math_node(profile_frame, "COSINE", double_angle)
-    bite = math_node(profile_frame, "MULTIPLY", radius, INNER_BITE)
+    bite = math_node(junction_frame, "MULTIPLY", radius, INNER_BITE)
 
+    # Store the per-point wedge frame on the seam curve.
+    seam_attrs = seam
+    for name, value, dtype in (
+        ("sp", pattern_position, "FLOAT_VECTOR"),
+        ("snA", normal_a, "FLOAT_VECTOR"),
+        ("sU", tangent_cross_n.outputs["Vector"], "FLOAT_VECTOR"),
+        ("sflip", profile_flip, "FLOAT"),
+        ("salpha", half_angle, "FLOAT"),
+        ("sdist", center_distance, "FLOAT"),
+        ("sreach", wall_reach, "FLOAT"),
+    ):
+        seam_attrs = store_attr(junction_frame, seam_attrs, name, value, dtype)
+
+    # Profile ring with 15 points; store j so the mesh-domain math can select
+    # the apex, the two contact points, or an arc point.
     mesh_line = place(nodes.new("GeometryNodeMeshLine"), profile_frame, 40, 900)
     mesh_line.inputs["Count"].default_value = ARC_POINTS + 3
     mesh_line.inputs["Offset"].default_value = (1.0, 0.0, 0.0)
     point_index = place(nodes.new("GeometryNodeInputIndex"), profile_frame, 40, 1120).outputs[0]
-    arc_parameter = math_node(profile_frame, "DIVIDE", math_node(profile_frame, "SUBTRACT", point_index, 2.0), float(ARC_POINTS - 1))
-    arc_parameter = math_node(profile_frame, "MINIMUM", math_node(profile_frame, "MAXIMUM", arc_parameter, 0.0), 1.0)
-    arc_angle = math_node(
-        profile_frame,
-        "ADD",
-        arc_end,
-        math_node(profile_frame, "MULTIPLY", math_node(profile_frame, "SUBTRACT", arc_start, arc_end), arc_parameter),
-    )
-    arc_u = math_node(profile_frame, "ADD", arc_center_u, math_node(profile_frame, "MULTIPLY", radius, math_node(profile_frame, "COSINE", arc_angle)))
-    arc_v = math_node(profile_frame, "ADD", arc_center_v, math_node(profile_frame, "MULTIPLY", radius, math_node(profile_frame, "SINE", arc_angle)))
-
-    arc_point = combine_xyz(profile_frame, arc_u, arc_v)
-    contact_b = combine_xyz(
-        profile_frame,
-        math_node(profile_frame, "ADD", math_node(profile_frame, "MULTIPLY", wall_reach, double_sine), math_node(profile_frame, "MULTIPLY", bite, double_cosine)),
-        math_node(profile_frame, "SUBTRACT", math_node(profile_frame, "MULTIPLY", wall_reach, double_cosine), math_node(profile_frame, "MULTIPLY", bite, double_sine)),
-    )
-    contact_a = combine_xyz(profile_frame, math_node(profile_frame, "MULTIPLY", bite, -1.0), wall_reach)
-    apex = combine_xyz(
-        profile_frame,
-        math_node(profile_frame, "MULTIPLY", math_node(profile_frame, "MULTIPLY", bite, -1.0), wedge_sine),
-        math_node(profile_frame, "MULTIPLY", math_node(profile_frame, "MULTIPLY", bite, -1.0), math_node(profile_frame, "COSINE", half_angle)),
-    )
-
-    profile_point = switch_vector(profile_frame, math_node(profile_frame, "LESS_THAN", point_index, float(ARC_POINTS) + 1.5), arc_point, contact_a)
-    profile_point = switch_vector(profile_frame, math_node(profile_frame, "LESS_THAN", point_index, 1.5), contact_b, profile_point)
-    profile_point = switch_vector(profile_frame, math_node(profile_frame, "LESS_THAN", point_index, 0.5), apex, profile_point)
-    profile_mirror = vector_math(
-        profile_frame,
-        "MULTIPLY",
-        profile_point,
-        combine_xyz(profile_frame, 1.0, profile_flip, 1.0),
-    ).outputs["Vector"]
-
-    curve_normal = place(nodes.new("GeometryNodeSetCurveNormal"), ring_frame, 40, 320)
-    curve_normal.inputs["Mode"].default_value = "Free"
-    links.new(seam_resampled, curve_normal.inputs["Curve"])
-    links.new(surface_normal(ring_frame, transform_a.outputs["Geometry"], position_field), curve_normal.inputs["Normal"])
-
-    set_position = place(nodes.new("GeometryNodeSetPosition"), profile_frame, 40, 1360)
-    links.new(mesh_line.outputs["Mesh"], set_position.inputs["Geometry"])
-    links.new(profile_mirror, set_position.inputs["Position"])
-    profile_to_curve = place(nodes.new("GeometryNodeMeshToCurve"), profile_frame, 340, 1360)
-    links.new(set_position.outputs["Geometry"], profile_to_curve.inputs["Mesh"])
-    cyclic = place(nodes.new("GeometryNodeSetSplineCyclic"), profile_frame, 620, 1360)
+    j_profile = store_attr(profile_frame, mesh_line.outputs["Mesh"], "j", point_index)
+    profile_to_curve = place(nodes.new("GeometryNodeMeshToCurve"), profile_frame, 340, 900)
+    links.new(j_profile, profile_to_curve.inputs["Mesh"])
+    cyclic = place(nodes.new("GeometryNodeSetSplineCyclic"), profile_frame, 620, 900)
     cyclic.inputs["Cyclic"].default_value = True
     links.new(profile_to_curve.outputs["Curve"], cyclic.inputs["Curve"])
 
     curve_to_mesh = place(nodes.new("GeometryNodeCurveToMesh"), ring_frame, 40, 120)
     curve_to_mesh.inputs["Fill Caps"].default_value = True
-    links.new(curve_normal.outputs["Curve"], curve_to_mesh.inputs["Curve"])
+    links.new(seam_attrs, curve_to_mesh.inputs["Curve"])
     links.new(cyclic.outputs["Curve"], curve_to_mesh.inputs["Profile Curve"])
 
+    # Mesh-domain: recover loop and j, then sample the seam frame by loop.
+    mesh_index = place(nodes.new("GeometryNodeInputIndex"), profile_frame, 40, 1400).outputs["Index"]
+    loop_index = math_node(profile_frame, "FLOOR", math_node(profile_frame, "DIVIDE", mesh_index, float(ARC_POINTS + 3)))
+    j = math_node(profile_frame, "SUBTRACT", mesh_index, math_node(profile_frame, "MULTIPLY", loop_index, float(ARC_POINTS + 3)))
+
+    sp = sample_seam(profile_frame, seam_attrs, "sp", "FLOAT_VECTOR", loop_index)
+    snA = sample_seam(profile_frame, seam_attrs, "snA", "FLOAT_VECTOR", loop_index)
+    sU = sample_seam(profile_frame, seam_attrs, "sU", "FLOAT_VECTOR", loop_index)
+    sflip = sample_seam(profile_frame, seam_attrs, "sflip", "FLOAT", loop_index)
+    salpha = sample_seam(profile_frame, seam_attrs, "salpha", "FLOAT", loop_index)
+    sdist = sample_seam(profile_frame, seam_attrs, "sdist", "FLOAT", loop_index)
+    sreach = sample_seam(profile_frame, seam_attrs, "sreach", "FLOAT", loop_index)
+
+    theta_m = math_node(
+        profile_frame,
+        "MAXIMUM",
+        math_node(profile_frame, "MINIMUM", contact_angle, math_node(profile_frame, "SUBTRACT", 89.0 * DEGREES, salpha)),
+        1.0 * DEGREES,
+    )
+    arc_start = math_node(profile_frame, "ADD", math.pi, theta_m)
+    arc_end = math_node(
+        profile_frame,
+        "SUBTRACT",
+        math_node(profile_frame, "SUBTRACT", TWO_PI, math_node(profile_frame, "MULTIPLY", 2.0, salpha)),
+        theta_m,
+    )
+    aparam = math_node(
+        profile_frame,
+        "MINIMUM",
+        math_node(profile_frame, "MAXIMUM", math_node(profile_frame, "DIVIDE", math_node(profile_frame, "SUBTRACT", j, 3.0), float(ARC_POINTS - 1)), 0.0),
+        1.0,
+    )
+    aangle = math_node(profile_frame, "ADD", arc_end, math_node(profile_frame, "MULTIPLY", math_node(profile_frame, "SUBTRACT", arc_start, arc_end), aparam))
+    arc_u = math_node(profile_frame, "ADD", math_node(profile_frame, "MULTIPLY", sdist, math_node(profile_frame, "SINE", salpha)), math_node(profile_frame, "MULTIPLY", radius, math_node(profile_frame, "COSINE", aangle)))
+    arc_v = math_node(profile_frame, "ADD", math_node(profile_frame, "MULTIPLY", sdist, math_node(profile_frame, "COSINE", salpha)), math_node(profile_frame, "MULTIPLY", radius, math_node(profile_frame, "SINE", aangle)))
+
+    double_alpha = math_node(profile_frame, "MULTIPLY", 2.0, salpha)
+    double_sine = math_node(profile_frame, "SINE", double_alpha)
+    double_cosine = math_node(profile_frame, "COSINE", double_alpha)
+    contact_b_u = math_node(profile_frame, "ADD", math_node(profile_frame, "MULTIPLY", sreach, double_sine), math_node(profile_frame, "MULTIPLY", bite, double_cosine))
+    contact_b_v = math_node(profile_frame, "SUBTRACT", math_node(profile_frame, "MULTIPLY", sreach, double_cosine), math_node(profile_frame, "MULTIPLY", bite, double_sine))
+    contact_a_u = math_node(profile_frame, "MULTIPLY", bite, -1.0)
+    contact_a_v = sreach
+    apex_u = math_node(profile_frame, "MULTIPLY", math_node(profile_frame, "MULTIPLY", bite, -1.0), math_node(profile_frame, "SINE", salpha))
+    apex_v = math_node(profile_frame, "MULTIPLY", math_node(profile_frame, "MULTIPLY", bite, -1.0), math_node(profile_frame, "COSINE", salpha))
+
+    u = switch_float(profile_frame, math_node(profile_frame, "LESS_THAN", j, 1.5), contact_b_u, switch_float(profile_frame, math_node(profile_frame, "LESS_THAN", j, 2.5), contact_a_u, arc_u))
+    v = switch_float(profile_frame, math_node(profile_frame, "LESS_THAN", j, 1.5), contact_b_v, switch_float(profile_frame, math_node(profile_frame, "LESS_THAN", j, 2.5), contact_a_v, arc_v))
+    u = switch_float(profile_frame, math_node(profile_frame, "LESS_THAN", j, 0.5), apex_u, u)
+    v = switch_float(profile_frame, math_node(profile_frame, "LESS_THAN", j, 0.5), apex_v, v)
+
+    final_position = vector_math(
+        profile_frame,
+        "ADD",
+        sp,
+        vector_math(
+            profile_frame,
+            "ADD",
+            vector_math(profile_frame, "SCALE", sU, math_node(profile_frame, "MULTIPLY", u, sflip)).outputs["Vector"],
+            vector_math(profile_frame, "SCALE", snA, v).outputs["Vector"],
+        ).outputs["Vector"],
+    ).outputs["Vector"]
+
+    set_position = place(nodes.new("GeometryNodeSetPosition"), profile_frame, 40, 1700)
+    links.new(curve_to_mesh.outputs["Mesh"], set_position.inputs["Geometry"])
+    links.new(final_position, set_position.inputs["Position"])
+
     set_material = place(nodes.new("GeometryNodeSetMaterial"), output_frame, 40, 120)
-    links.new(curve_to_mesh.outputs["Mesh"], set_material.inputs["Geometry"])
+    links.new(set_position.outputs["Geometry"], set_material.inputs["Geometry"])
     links.new(group_input.outputs[SOCKET_MATERIAL], set_material.inputs["Material"])
     links.new(set_material.outputs["Geometry"], group_output.inputs["几何"])
 

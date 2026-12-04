@@ -1,18 +1,6 @@
 version: 1
-summary: "视觉与人工确认项，不作为 P0 自动化门槛"
 targets:
   - id: V1
-    kind: "👁只能看图"
-    target: "Sphere+Cube 一侧贴合好一侧巨大缝隙的视觉改善"
-    method: "在 Blender 视图中旋转两物体后目视凹弧两侧间隙均匀"
-    note: "数值已由 C6/C7 覆盖，视觉仅为人工复核"
-  - id: V2
-    kind: "👁只能看图"
-    target: "某些角度退化成线或异常巨大"
-    method: "旋转扫描 0 到 180 度，目视焊锡截面不塌缩不爆炸"
-    note: "数值已由 C7 半径阈值覆盖"
-  - id: V3
-    kind: "🤷不知道"
-    target: "多交界线场景行为"
-    method: "计划外，当前明确假设单条闭合交线"
-    note: "不纳入本次范围"
+    assert: 'Visual concave fillet quality in GUI for Sphere+Cube at multiple angles'
+    status: pending_human_review
+    source: 'E4'

@@ -1,38 +1,36 @@
-# EVIDENCE for 凹弧贴合与中文化修复
+# Evidence
 
-本文件列出实现所依赖的全部 FACT / CONVENTION / AMBIGUITY / EDGE，每条带可验证性标签。
-标签含义：✅可命令 = shell 命令可确认；👁只能看图 = 只有视觉确认；🤷不知道 = 必须先探测。
+Goal: fix symptoms 2 and 3 from the user. Symptom 2 is uneven concave fit along one seam, such as Sphere+Cube fitting well on one side and leaving a large gap on the other. Symptom 3 is the fit changing when either object moves, with solder degenerating into a line or a giant shape at some angles.
 
-## FACT
+Tags: OK = a command can confirm it. VISUAL = only visual inspection can confirm it. UNKNOWN = must probe before relying on it.
 
-- F1 ✅可命令 : geometry.py 的 get_node_group 用 GeometryNodeSampleCurve factor=0.5 在单点算 half_angle 与 profile_flip，同一 profile curve 供整条 seam 使用。来源：read geometry.py:209-240。
-- F2 ✅可命令 : 旋转平移场景实测拟合角 27.88 到 52.96 度，弧半径 0.02847 到 0.05077，基线为 40 度与 0.05。来源：Blender 后台 /tmp/repro_geom.py 输出。
-- F3 ✅可命令 : 基线场景拟合角 40.00 到 40.12 度，半径 0.05000 到 0.05029。来源：同上。
-- F4 ✅可命令 : SCHEMA_VERSION=2，socket 名为 Object A/Object B/Radius/Resolution/Contact Angle/Material。来源：read geometry.py:14,83-89。
-- F5 ✅可命令 : socket_identifier(group, name) 按 socket.name 线性查找，改名必升 schema。来源：read geometry.py:21-25。
-- F6 ✅可命令 : tests/verify_addon.py 已有接触角拟合断言，角度误差阈值 2 度，半径 1e-3，边界边 0。来源：read verify_addon.py:475-517。
-- F7 ✅可命令 : Blender 5.3 可执行文件在 E:/Program Files/Blender Foundation/Blender-5.3.0/blender.exe。来源：fl_bash ls。
-- F8 ✅可命令 : operator Python 属性名 radius/resolution/contact_angle/material_name 被 scripts/verify_zip_install.py 断言，不能改。来源：子代理 i18n-scope 报告。
-- F9 ✅可命令 : run_regression.py 先 py_compile 再跑 Blender 端到端，要求输出含 VERIFY: ALL PASS。来源：read run_regression.py。
-- F10 ✅可命令 : 当前 git 分支 dev，工作树仅一个未跟踪脚本，版本 0.8.0。来源：git status/log。
+## Facts
+- F1 OK SDF DIFFERENCE + GridToMesh on Blender 5.3 produced 2 to 242 islands, contact-angle error 38 to 140 degrees, and 5 to 8 s per evaluation in probe_v3.py. Source: measured P_RESULT rows S1/M0.8/M1.0/M1.2/M1.4/M1.6/M1.8/M2.0/T15/T30/T45.
+- F2 OK GeometryNodeSDFGridFillet with 1, 3, and 6 iterations produced 149804 vertices but zero fitted circles in probe_v3.py. Source: P_FILLET rows.
+- F3 OK The old geometry.py samples one wedge angle at factor=0.5 and applies one global profile_flip. Source: geometry.py lines 226-234 and 252-272 in the dev-state worktree.
+- F4 OK A Python analytic profile generator produced 360 vertices, 360 faces, zero non-manifold edges, and one island. Source: probe_v5.py P_MESH rows.
+- F5 OK GN StoreNamedAttribute to CurveToMesh propagates per-vertex attributes correctly. Source: probe_v11.py: sidx 0..7 and pidx 0..14 on final vertices.
+- F6 OK GN SampleIndex reads seam-point attributes by loop index on the final mesh. Source: probe_v13.py final positions match analytic profile.
+- F7 OK The fixed GN probe produced 120 verts, 120 faces, one island, and contact error 1.00e-3..1.01e-3 for S1. Source: probe_v13.py P_V and P_ERR rows.
+- F8 OK VectorMath SCALE input index is 3, not 1. Source: probe_sockets.py P_VM rows.
+- F9 OK The PR #9 branch has localized socket names and schema 3. Source: geometry.py.
+- F10 OK PR #9 head is b974324, base dev. Source: gh pr view 9.
 
-## CONVENTION
+## Conventions
+- C1 OK Material name stays Solder; object name stays Solder Intersection; Python identifiers stay English. Source: tests/verify_addon.py and operator.py.
+- C2 OK User-visible names and descriptions are Chinese. Source: PR9/geometry.py and PR9/operator.py.
+- C3 OK PROFILE_STRIDE = ARC_POINTS + 3 = 15 and vertex order is loop by loop. Source: PR9/tests/verify_addon.py.
+- C4 OK Blender 5.3.0 binary is E:/Program Files/Blender Foundation/Blender-5.3.0/blender.exe. Source: scripts/run_regression.py.
+- C5 OK The modifier input setter is getattr(mod.properties.inputs, identifier).value = value. Source: operator.py.
 
-- C1 ✅可命令 : 提交标题用中文，原子化小提交。来源：README.md 参与开发节与历史 log。
-- C2 ✅可命令 : 功能分支基于 dev，PR 目标为 dev。来源：README.md。
-- C3 ✅可命令 : bl_info version 与 CHANGELOG 顶部版本一致，每个功能提交升一版。来源：read __init__.py 与 CHANGELOG.md。
-- C4 ✅可命令 : schema_version 不等则删除旧组重建，用于 socket 改名迁移。来源：read geometry.py:74-79。
-- C5 ✅可命令 : 打包前必须跑 run_regression，post-commit 自动打包。来源：README.md。
+## Resolved Ambiguities (all probed)
+- A1 RESOLVED Instance on Points preserves Index order group by instance; use SampleIndex instead.
+- A2 RESOLVED CurveToPoints has no default rotation link; use no rotation.
+- A3 RESOLVED CurveToPoints Count can be pinned to Resolution; CurveToMesh used instead for topology.
+- A4 RESOLVED GN math nodes reproduce the Python analytic profile within 1e-3.
 
-## AMBIGUITY
-
-- A1 ✅可命令 : socket 是否中文化已决断为中文化并升 schema 3，不建旧名兼容层。来源：批准的计划。
-- A2 ✅可命令 : 中文措辞采用子代理建议：半径/截面分段数/接触角/材质/物体 A/物体 B/交界线焊锡/焊锡。来源：i18n-scope 报告。
-- A3 ✅可命令 : 变截面拓扑采用 Mesh Grid (K+1)x(R+1) 加 Merge By Distance 成环面。来源：批准的计划。
-
-## EDGE
-
-- E1 ✅可命令 : 楔角接近 0 或 pi 时 H 钳位 5 到 85 度，替代 MIN_WEDGE_SINE 除法。来源：批准的计划。
-- E2 ✅可命令 : toward_b 或 T x nA 长度小于 1e-6 时 sign 取 1。来源：批准的计划。
-- E3 ✅可命令 : 旧 schema 2 节点组升级时重建，丢失手工编辑。来源：批准的计划。
-- E4 ✅可命令 : 两输入闭合流形且单条闭合交线为显式假设。来源：README 已知限制与批准计划。
+## Edges
+- E1 OK alpha near 0 or pi: clamp sin(alpha) to at least 1e-3.
+- E2 OK theta must clamp to [1 degree, 89 degrees minus alpha] to avoid degenerate profiles.
+- E3 OK Single closed seam is an explicit assumption in current code.
+- E4 VISUAL Visual quality of the concave fillet in the GUI still needs human confirmation.
