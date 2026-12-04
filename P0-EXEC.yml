@@ -1,81 +1,31 @@
 version: 1
-summary: { total: 13, passed: 13, failed: 0 }
+summary: { total: 4, passed: 4, failed: 0 }
 checks:
   - id: C1
-    assert: "ruff 静态检查干净"
-    run: "ruff check ."
-    expect: "exit 0"
-    measured: "All checks passed"
+    assert: 'Blender 5.3 regression suite passes'
+    run: 'python scripts/run_regression.py'
+    expect: 'REGRESSION: ALL PASS'
+    measured: 'REGRESSION: ALL PASS in 5.76s'
     result: pass
+    source: 'F7 C4'
   - id: C2
-    assert: "全部模块可字节编译"
-    run: "python -m compileall -q addons scripts tests"
-    expect: "exit 0"
-    measured: "exit 0，REGRESSION: syntax OK (9 files)"
+    assert: 'Blender 5.3 verify addon passes all checks'
+    run: 'python scripts/run_regression.py (embeds verify_addon.py)'
+    expect: 'VERIFY: ALL PASS'
+    measured: 'VERIFY: ALL PASS including per-point contact fit after move/rotate'
     result: pass
+    source: 'F7 C3'
   - id: C3
-    assert: "Blender 回归全过"
-    run: "python scripts/run_regression.py"
-    expect: "stdout 含 REGRESSION: ALL PASS"
-    measured: "REGRESSION: ALL PASS in 4.71s"
+    assert: 'ruff check passes'
+    run: 'ruff check .'
+    expect: 'All checks passed!'
+    measured: 'All checks passed!'
     result: pass
+    source: 'C1'
   - id: C4
-    assert: "节点组输出 socket 名中文化"
-    run: "grep -n 'in_out="OUTPUT"' addons/Blender_AutoSolder/geometry.py"
-    expect: "名称为 几何"
-    measured: "name="几何""
+    assert: 'compileall passes'
+    run: 'python -m compileall -q addons scripts tests'
+    expect: 'COMPILE_OK'
+    measured: 'COMPILE_OK'
     result: pass
-  - id: C5
-    assert: "六个 frame 标签中文化"
-    run: "grep -n 'add_frame(nodes' addons/Blender_AutoSolder/geometry.py"
-    expect: "全部为中文标签"
-    measured: "输入/世界坐标几何/交界线/焊锡截面/焊锡环/输出"
-    result: pass
-  - id: C6
-    assert: "每个输入 socket 有中文描述"
-    run: "回归断言 every node group input socket needs a Chinese description"
-    expect: "VERIFY: PASS node group sockets and descriptions are localized"
-    measured: "VERIFY: PASS node group sockets and descriptions are localized"
-    result: pass
-  - id: C7
-    assert: "operator 标签与描述中文化"
-    run: "回归断言 operator labels, descriptions and enum text are localized"
-    expect: "VERIFY: PASS"
-    measured: "VERIFY: PASS operator labels, descriptions and enum text are localized"
-    result: pass
-  - id: C8
-    assert: "材质枚举首项中文化"
-    run: "回归断言 material_enum[0]"
-    expect: "DEFAULT / 默认（焊锡） / 使用默认焊锡材质。"
-    measured: "('DEFAULT', '默认（焊锡）', '使用默认焊锡材质。')"
-    result: pass
-  - id: C9
-    assert: "修改器名中文化"
-    run: "grep -n 'modifiers.new' addons/Blender_AutoSolder/operator.py"
-    expect: "焊锡环"
-    measured: "modifiers.new("焊锡环", "NODES")"
-    result: pass
-  - id: C10
-    assert: "闭合凹截面水密且拟合角达标"
-    run: "回归断言 closed concave profile stays watertight"
-    expect: "boundary 0，error < 2 度"
-    measured: "faces [360,360,360]，angle error (0.06, 0.07, 0.122)，radius error (5.6e-05, 8.6e-05, 0.000307)"
-    result: pass
-  - id: C11
-    assert: "打包通过并产出 zip"
-    run: "python scripts/package_addon.py"
-    expect: "exit 0 且产出 zip"
-    measured: "Blender_AutoSolder-0.9.0.zip files 5 elapsed 6.97s"
-    result: pass
-  - id: C12
-    assert: "schema 版本为 3"
-    run: "grep -n 'SCHEMA_VERSION' addons/Blender_AutoSolder/geometry.py"
-    expect: "SCHEMA_VERSION = 3"
-    measured: "SCHEMA_VERSION = 3"
-    result: pass
-  - id: C13
-    assert: "远端 CI 四个 job 全绿"
-    run: "gh pr checks 9"
-    expect: "python / blender / security / ci 全部 pass"
-    measured: "python pass 18s, security pass 11s, blender pass 33s, ci pass 2s (run 47119908539, head 5dc78d4)"
-    result: pass
+    source: 'C1'
