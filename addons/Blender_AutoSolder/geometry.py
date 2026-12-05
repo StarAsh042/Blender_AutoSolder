@@ -1,5 +1,17 @@
-import math
+"""Geometry nodes for the six-area voxel solder pipeline (PR11).
 
+Areas:
+1. 获取物体交界线
+2. 清理并改为平滑曲线
+3. 转换为体素（默认为平滑光影）
+4. 控制沿着物体面爬锡
+5. 控制焊锡剪影变化（后续开发）
+6. 控制焊锡表面形态（后续开发）
+
+Contact angle and source-object SDF cuts were removed in 0.9.0. The tube is
+swept directly from the intersection seam and voxelized without cutting into
+the source solids.
+"""
 import bmesh
 import bpy
 from mathutils.bvhtree import BVHTree
@@ -9,19 +21,28 @@ SOCKET_OBJECT_A = "物体 A"
 SOCKET_OBJECT_B = "物体 B"
 SOCKET_RADIUS = "半径"
 SOCKET_RESOLUTION = "截面分段数"
-SOCKET_CONTACT_ANGLE = "接触角"
 SOCKET_MATERIAL = "材质"
-SCHEMA_VERSION = 5
+SCHEMA_VERSION = 6
 DEFAULT_RADIUS = 0.05
 DEFAULT_RESOLUTION = 32
-DEFAULT_CONTACT_ANGLE = 40.0
-MIN_CONTACT_ANGLE = 5.0
-MAX_CONTACT_ANGLE = 90.0
-DEGREES = math.pi / 180.0
 SEAM_SAMPLES = 64
 VOXEL_PER_RADIUS = 4.0
 MIN_VOXEL_SIZE = 1e-4
-MIN_WEDGE_SINE = 1e-3
+
+FRAME_SEAM = "获取物体交界线"
+FRAME_CURVE = "清理并改为平滑曲线"
+FRAME_VOXEL = "转换为体素（默认为平滑光影）"
+FRAME_CLIMB = "控制沿着物体面爬锡"
+FRAME_SILHOUETTE = "控制焊锡剪影变化（后续开发）"
+FRAME_SURFACE = "控制焊锡表面形态（后续开发）"
+FRAME_LABELS = (
+    FRAME_SEAM,
+    FRAME_CURVE,
+    FRAME_VOXEL,
+    FRAME_CLIMB,
+    FRAME_SILHOUETTE,
+    FRAME_SURFACE,
+)
 
 
 def socket_identifier(group, name):
@@ -90,42 +111,42 @@ def get_node_group():
     socket_b = group.interface.new_socket(name=SOCKET_OBJECT_B, in_out="INPUT", socket_type="NodeSocketObject")
     radius_socket = group.interface.new_socket(name=SOCKET_RADIUS, in_out="INPUT", socket_type="NodeSocketFloat")
     resolution_socket = group.interface.new_socket(name=SOCKET_RESOLUTION, in_out="INPUT", socket_type="NodeSocketInt")
-    angle_socket = group.interface.new_socket(name=SOCKET_CONTACT_ANGLE, in_out="INPUT", socket_type="NodeSocketFloat")
     material_socket = group.interface.new_socket(name=SOCKET_MATERIAL, in_out="INPUT", socket_type="NodeSocketMaterial")
     geometry_socket = group.interface.new_socket(name="几何", in_out="OUTPUT", socket_type="NodeSocketGeometry")
     socket_a.description = "参与计算的两个闭合网格中的第一个。"
     socket_b.description = "参与计算的两个闭合网格中的第二个。"
-    radius_socket.description = "焊锡剖面圆弧的半径。"
+    radius_socket.description = "焊锡剖面圆弧的半径，同时决定爬锡覆盖范围。"
     resolution_socket.description = "焊锡剖面圆的分段数，越大越圆滑。"
-    angle_socket.description = "焊锡表面与壁面在接触线处的夹角，单位为度。"
     material_socket.description = "焊锡环使用的材质。"
     geometry_socket.description = "生成的焊锡环网格。"
+    socket_a.hide_in_modifier = True
+    socket_b.hide_in_modifier = True
     radius_socket.min_value = 0.0
     radius_socket.default_value = DEFAULT_RADIUS
     resolution_socket.min_value = 0
     resolution_socket.default_value = DEFAULT_RESOLUTION
-    angle_socket.min_value = MIN_CONTACT_ANGLE
-    angle_socket.max_value = MAX_CONTACT_ANGLE
-    angle_socket.default_value = DEFAULT_CONTACT_ANGLE
 
     nodes = group.nodes
     links = group.links
-    input_frame = add_frame(nodes, "输入", (0.20, 0.32, 0.48), -1020, 400, 240, 420)
-    world_frame = add_frame(nodes, "世界坐标几何", (0.24, 0.40, 0.30), -700, 400, 620, 620)
-    seam_frame = add_frame(nodes, "交界线", (0.46, 0.30, 0.18), 0, 400, 700, 700)
-    axis_frame = add_frame(nodes, "管轴偏移", (0.40, 0.32, 0.44), 760, 400, 900, 1200)
-    tube_frame = add_frame(nodes, "焊锡管", (0.46, 0.22, 0.34), 1740, 400, 620, 520)
-    voxel_frame = add_frame(nodes, "体素裁切", (0.30, 0.36, 0.42), 2440, 400, 760, 900)
-    output_frame = add_frame(nodes, "输出", (0.28, 0.28, 0.28), 3280, 400, 220, 200)
-    frames = {
-        input_frame: (-1020, 400),
-        world_frame: (-700, 400),
-        seam_frame: (0, 400),
-        axis_frame: (760, 400),
-        tube_frame: (1740, 400),
-        voxel_frame: (2440, 400),
-        output_frame: (3280, 400),
-    }
+    colors = (
+        (0.46, 0.30, 0.18),
+        (0.36, 0.42, 0.22),
+        (0.28, 0.38, 0.44),
+        (0.44, 0.32, 0.40),
+        (0.38, 0.30, 0.46),
+        (0.30, 0.30, 0.30),
+    )
+    frame_specs = (
+        (-1420, 420, 560, 900),
+        (-780, 420, 460, 520),
+        (-240, 420, 820, 1080),
+        (660, 420, 380, 360),
+        (1120, 420, 380, 360),
+        (1580, 420, 460, 620),
+    )
+    frames = {}
+    for label, color, spec in zip(FRAME_LABELS, colors, frame_specs):
+        frames[label] = add_frame(nodes, label, color, *spec)
 
     layout = {}
     counters = {}
@@ -134,8 +155,8 @@ def get_node_group():
         if x is None:
             index = counters.get(frame, 0)
             counters[frame] = index + 1
-            x = (index % 4) * 220
-            y = -(index // 4) * 200
+            x = (index % 4) * 210
+            y = -(index // 4) * 210
         layout[node] = (frame, x, y)
         return node
 
@@ -151,28 +172,18 @@ def get_node_group():
                 links.new(operand, node.inputs[index])
         return node.outputs[0]
 
-    def vector_math(frame, operation, operand_a, operand_b=None):
-        node = place(nodes.new("ShaderNodeVectorMath"), frame)
-        node.operation = operation
-        links.new(operand_a, node.inputs[0])
-        if operand_b is not None:
-            index = 3 if operation == "SCALE" else 1
-            links.new(operand_b, node.inputs[index])
-        return node
-
-    group_input = place(nodes.new("NodeGroupInput"), input_frame, 40, 260)
-    group_output = place(nodes.new("NodeGroupOutput"), output_frame, 40, 40)
-
-    info_a = place(nodes.new("GeometryNodeObjectInfo"), world_frame, 40, 440)
-    info_b = place(nodes.new("GeometryNodeObjectInfo"), world_frame, 40, 180)
+    # 1. 获取物体交界线
+    group_input = place(nodes.new("NodeGroupInput"), FRAME_SEAM, 30, 500)
+    info_a = place(nodes.new("GeometryNodeObjectInfo"), FRAME_SEAM, 30, 220)
+    info_b = place(nodes.new("GeometryNodeObjectInfo"), FRAME_SEAM, 30, -40)
     info_a.inputs["As Instance"].default_value = False
     info_b.inputs["As Instance"].default_value = False
-    transform_a = place(nodes.new("GeometryNodeTransform"), world_frame, 320, 440)
-    transform_b = place(nodes.new("GeometryNodeTransform"), world_frame, 320, 180)
-    boolean = place(nodes.new("GeometryNodeMeshBoolean"), world_frame, 40, -80)
+    transform_a = place(nodes.new("GeometryNodeTransform"), FRAME_SEAM, 270, 220)
+    transform_b = place(nodes.new("GeometryNodeTransform"), FRAME_SEAM, 270, -40)
+    boolean = place(nodes.new("GeometryNodeMeshBoolean"), FRAME_SEAM, 30, -360)
     boolean.operation = "INTERSECT"
     boolean.solver = "EXACT"
-    separate = place(nodes.new("GeometryNodeSeparateGeometry"), world_frame, 40, -320)
+    separate = place(nodes.new("GeometryNodeSeparateGeometry"), FRAME_SEAM, 270, -360)
     separate.domain = "EDGE"
 
     links.new(group_input.outputs[SOCKET_OBJECT_A], info_a.inputs["Object"])
@@ -187,105 +198,73 @@ def get_node_group():
     links.new(boolean.outputs["Mesh"], separate.inputs["Geometry"])
     links.new(boolean.outputs["Intersecting Edges"], separate.inputs["Selection"])
 
-    mesh_to_curve = place(nodes.new("GeometryNodeMeshToCurve"), seam_frame, 40, 520)
-    resample = place(nodes.new("GeometryNodeResampleCurve"), seam_frame, 320, 520)
+    # 2. 清理并改为平滑曲线
+    mesh_to_curve = place(nodes.new("GeometryNodeMeshToCurve"), FRAME_CURVE, 30, 260)
+    resample = place(nodes.new("GeometryNodeResampleCurve"), FRAME_CURVE, 250, 260)
     links.new(separate.outputs["Selection"], mesh_to_curve.inputs["Mesh"])
     links.new(mesh_to_curve.outputs["Curve"], resample.inputs["Curve"])
     resample.inputs["Count"].default_value = SEAM_SAMPLES
     seam = resample.outputs["Curve"]
 
-    position_field = place(nodes.new("GeometryNodeInputPosition"), axis_frame, 40, 1240).outputs[0]
-    normal_field = place(nodes.new("GeometryNodeInputNormal"), axis_frame, 40, 1060).outputs["Normal"]
-
-    def surface_normal(frame, geometry):
-        node = place(nodes.new("GeometryNodeSampleNearestSurface"), frame)
-        node.data_type = "FLOAT_VECTOR"
-        links.new(geometry, node.inputs["Mesh"])
-        links.new(normal_field, node.inputs["Value"])
-        links.new(position_field, node.inputs["Sample Position"])
-        return node
-
-    normal_a = surface_normal(axis_frame, transform_a.outputs["Geometry"]).outputs["Value"]
-    normal_b = surface_normal(axis_frame, transform_b.outputs["Geometry"]).outputs["Value"]
-    normal_dot = vector_math(axis_frame, "DOT_PRODUCT", normal_a, normal_b).outputs["Value"]
-    dot_clamped = math_node(
-        axis_frame,
-        "MINIMUM",
-        math_node(axis_frame, "MAXIMUM", normal_dot, -1.0),
-        1.0,
-    )
-    wedge = math_node(axis_frame, "ARCCOSINE", dot_clamped)
-    half_wedge = math_node(axis_frame, "MULTIPLY", math_node(axis_frame, "SUBTRACT", math.pi, wedge), 0.5)
-    wedge_sine = math_node(axis_frame, "MAXIMUM", math_node(axis_frame, "SINE", half_wedge), MIN_WEDGE_SINE)
-
-    theta = math_node(axis_frame, "MULTIPLY", group_input.outputs[SOCKET_CONTACT_ANGLE], DEGREES)
-    theta_cosine = math_node(axis_frame, "COSINE", theta)
-    axis_ratio = math_node(axis_frame, "DIVIDE", theta_cosine, wedge_sine)
-    axis_reach = math_node(axis_frame, "MULTIPLY", group_input.outputs[SOCKET_RADIUS], axis_ratio)
-
-    bisector = vector_math(axis_frame, "ADD", normal_a, normal_b)
-    bisector_unit = vector_math(axis_frame, "NORMALIZE", bisector.outputs["Vector"])
-    axis_offset = vector_math(axis_frame, "SCALE", bisector_unit.outputs["Vector"], axis_reach)
-    moved_seam = place(nodes.new("GeometryNodeSetPosition"), axis_frame, 40, 640)
-    links.new(seam, moved_seam.inputs["Geometry"])
-    links.new(axis_offset.outputs["Vector"], moved_seam.inputs["Offset"])
-
-    profile_circle = place(nodes.new("GeometryNodeCurvePrimitiveCircle"), tube_frame, 40, 380)
+    # 3. 转换为体素（默认为平滑光影）
+    profile_circle = place(nodes.new("GeometryNodeCurvePrimitiveCircle"), FRAME_VOXEL, 30, 620)
     links.new(group_input.outputs[SOCKET_RESOLUTION], profile_circle.inputs["Resolution"])
     links.new(group_input.outputs[SOCKET_RADIUS], profile_circle.inputs["Radius"])
-    curve_to_mesh = place(nodes.new("GeometryNodeCurveToMesh"), tube_frame, 340, 200)
-    links.new(moved_seam.outputs["Geometry"], curve_to_mesh.inputs["Curve"])
+    curve_to_mesh = place(nodes.new("GeometryNodeCurveToMesh"), FRAME_VOXEL, 280, 620)
+    links.new(seam, curve_to_mesh.inputs["Curve"])
     links.new(profile_circle.outputs[0], curve_to_mesh.inputs["Profile Curve"])
 
     voxel_size = math_node(
-        voxel_frame,
+        FRAME_VOXEL,
         "MAXIMUM",
-        math_node(voxel_frame, "DIVIDE", group_input.outputs[SOCKET_RADIUS], VOXEL_PER_RADIUS),
+        math_node(FRAME_VOXEL, "DIVIDE", group_input.outputs[SOCKET_RADIUS], VOXEL_PER_RADIUS),
         MIN_VOXEL_SIZE,
     )
-
-    def sdf_grid(frame, geometry, voxel):
-        node = place(nodes.new("GeometryNodeMeshToSDFGrid"), frame)
-        links.new(geometry, node.inputs["Mesh"])
-        links.new(voxel, node.inputs["Voxel Size"])
-        return node
-
-    grid_tube = sdf_grid(voxel_frame, curve_to_mesh.outputs["Mesh"], voxel_size)
-    grid_a = sdf_grid(voxel_frame, transform_a.outputs["Geometry"], voxel_size)
-    grid_b = sdf_grid(voxel_frame, transform_b.outputs["Geometry"], voxel_size)
-
-    minus_a = place(nodes.new("GeometryNodeSDFGridBoolean"), voxel_frame, 40, -240)
-    minus_a.operation = "DIFFERENCE"
-    links.new(grid_tube.outputs[0], minus_a.inputs[0])
-    links.new(grid_a.outputs[0], minus_a.inputs[1])
-    minus_b = place(nodes.new("GeometryNodeSDFGridBoolean"), voxel_frame, 320, -240)
-    minus_b.operation = "DIFFERENCE"
-    links.new(minus_a.outputs[0], minus_b.inputs[0])
-    links.new(grid_b.outputs[0], minus_b.inputs[1])
-
-    grid_to_mesh = place(nodes.new("GeometryNodeGridToMesh"), voxel_frame, 40, -500)
-    links.new(minus_b.outputs[0], grid_to_mesh.inputs["Grid"])
+    grid = place(nodes.new("GeometryNodeMeshToSDFGrid"), FRAME_VOXEL, 30, 260)
+    links.new(curve_to_mesh.outputs["Mesh"], grid.inputs["Mesh"])
+    links.new(voxel_size, grid.inputs["Voxel Size"])
+    grid_to_mesh = place(nodes.new("GeometryNodeGridToMesh"), FRAME_VOXEL, 280, 260)
+    links.new(grid.outputs[0], grid_to_mesh.inputs["Grid"])
     grid_to_mesh.inputs["Threshold"].default_value = 0.0
     grid_to_mesh.inputs["Adaptivity"].default_value = 0.0
+    shade_smooth = place(nodes.new("GeometryNodeSetShadeSmooth"), FRAME_VOXEL, 530, 260)
+    links.new(grid_to_mesh.outputs["Mesh"], shade_smooth.inputs["Mesh"])
+    shade_smooth.inputs["Shade Smooth"].default_value = True
+    voxel_solid = shade_smooth.outputs["Mesh"]
 
-    set_material = place(nodes.new("GeometryNodeSetMaterial"), output_frame, 40, 120)
-    links.new(grid_to_mesh.outputs["Mesh"], set_material.inputs["Geometry"])
+    # 4. 控制沿着物体面爬锡（当前由半径决定，不对源物体做内部裁切）
+    climb = place(nodes.new("NodeReroute"), FRAME_CLIMB, 30, 100)
+    climb.label = "沿交界线爬锡：由半径控制覆盖范围"
+    links.new(voxel_solid, climb.inputs[0])
+
+    # 5. 控制焊锡剪影变化（后续开发）
+    silhouette = place(nodes.new("NodeReroute"), FRAME_SILHOUETTE, 30, 100)
+    silhouette.label = "剪影控制：后续开发"
+    links.new(climb.outputs[0], silhouette.inputs[0])
+
+    # 6. 控制焊锡表面形态（后续开发）
+    set_material = place(nodes.new("GeometryNodeSetMaterial"), FRAME_SURFACE, 30, 300)
+    links.new(silhouette.outputs[0], set_material.inputs["Geometry"])
     links.new(group_input.outputs[SOCKET_MATERIAL], set_material.inputs["Material"])
 
-    empty_tube = place(nodes.new("GeometryNodeSwitch"), voxel_frame, 40, -740)
-    empty_tube.input_type = "GEOMETRY"
     radius_nonpositive = math_node(
-        voxel_frame, "LESS_THAN", group_input.outputs[SOCKET_RADIUS], 1e-9
+        FRAME_SURFACE, "LESS_THAN", group_input.outputs[SOCKET_RADIUS], 1e-9
     )
+    empty_tube = place(nodes.new("GeometryNodeSwitch"), FRAME_SURFACE, 30, 20)
+    empty_tube.input_type = "GEOMETRY"
     links.new(radius_nonpositive, empty_tube.inputs["Switch"])
     links.new(set_material.outputs["Geometry"], empty_tube.inputs["False"])
+    group_output = place(nodes.new("NodeGroupOutput"), FRAME_SURFACE, 280, 20)
     links.new(empty_tube.outputs["Output"], group_output.inputs["几何"])
 
     for node in nodes:
         node.parent = None
-    for frame, (x, y) in frames.items():
+    for label, frame in frames.items():
+        x, y, width, height = frame_specs[FRAME_LABELS.index(label)]
         frame.location = (x, y)
-    for node, (frame, x, y) in layout.items():
-        node.parent = frame
+        frame.width = width
+        frame.height = height
+    for node, (label, x, y) in layout.items():
+        node.parent = frames[label]
         node.location = (x, y)
     return group

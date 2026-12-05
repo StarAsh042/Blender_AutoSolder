@@ -1,10 +1,10 @@
 version: 1
 targets:
   - id: V1
-    assert: 'Visual concave fillet quality in GUI for Sphere+Cube at multiple angles'
+    assert: 'Visual quality of smooth-shaded voxel bead in GUI'
     status: pending_human_review
-    source: 'E4'
+    source: 'E3'
   - id: V2
-    assert: 'Visual check that the voxel bead hugs both walls on the Sphere+Cube concave seam'
+    assert: 'Wall contact and silhouette in Sphere+Cube and moved/rotated variants'
     status: pending_human_review
-    source: 'F10 E4'
+    source: 'E3'

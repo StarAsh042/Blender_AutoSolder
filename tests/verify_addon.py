@@ -1,4 +1,4 @@
-"""End-to-end check for the intersection solder ring addon.
+"""End-to-end check for the six-area voxel solder pipeline (PR11).
 
 Run: blender --background --python tests/verify_addon.py
 """
@@ -99,6 +99,8 @@ sphere.select_set(True)
 bpy.context.view_layer.objects.active = cube
 assert operator.poll(bpy.context) is True
 assert bpy.ops.object.solder_on_intersection.poll() is True
+
+
 class MenuRecorder:
     def __init__(self):
         self.operators = []
@@ -127,23 +129,27 @@ assert panel.bl_space_type == "VIEW_3D"
 assert panel.bl_region_type == "UI"
 assert panel.bl_category == "焊锡"
 group_frames = [node.label for node in geometry.get_node_group().nodes if node.type == "FRAME"]
-assert group_frames and all(
-    any("\u4e00" <= ch <= "\u9fff" for ch in label) for label in group_frames
-), f"every node frame label must be Chinese, got {group_frames}"
+assert group_frames == list(geometry.FRAME_LABELS), group_frames
+assert len(group_frames) == 6 and len(set(group_frames)) == 6
+assert all(any("\u4e00" <= ch <= "\u9fff" for ch in label) for label in group_frames)
+print("VERIFY: PASS six Chinese functional frames", group_frames)
 operator_props = bpy.ops.object.solder_on_intersection.get_rna_type().properties
 assert bpy.types.OBJECT_OT_solder_on_intersection.bl_description == "沿两个选中的闭合网格的交界线创建焊锡环。"
 assert bpy.types.OBJECT_OT_solder_on_intersection.bl_label == "交界线焊锡"
-assert operator_props["contact_angle"].description == "焊锡表面与壁面在接触线处的夹角，单位为度。"
+assert not any("角" in prop.name for prop in operator_props)
 material_enum = solder_operator.material_items(None, None)
 assert material_enum[0] == ("DEFAULT", "默认（焊锡）", "使用默认焊锡材质。"), material_enum[0]
 print("VERIFY: PASS operator labels, descriptions and enum text are localized")
 assert issubclass(panel, bpy.types.Panel)
 assert "Blender_AutoSolder" in str(sys.modules[panel.__module__].__file__)
-panel_recorder = MenuRecorder()
+
+
 class FakePanel:
-    layout = panel_recorder
+    layout = MenuRecorder()
+
+
 panel.draw(FakePanel(), bpy.context)
-assert panel_recorder.operators == ["object.solder_on_intersection"]
+assert FakePanel.layout.operators == ["object.solder_on_intersection"]
 print("VERIFY: PASS N-panel solder action uses the same operator")
 
 assert bpy.ops.object.solder_on_intersection() == {"FINISHED"}
@@ -157,13 +163,27 @@ property_by_name = {
 assert property_by_name["radius"].hard_min == 0.0
 assert property_by_name["resolution"].hard_min == 0
 group = ring.modifiers[0].node_group
+assert group["schema_version"] == geometry.SCHEMA_VERSION == 6
 interface_item_by_name = {
     item.name: item
     for item in group.interface.items_tree
     if item.item_type == "SOCKET"
 }
+assert set(interface_item_by_name) == {
+    geometry.SOCKET_OBJECT_A,
+    geometry.SOCKET_OBJECT_B,
+    geometry.SOCKET_RADIUS,
+    geometry.SOCKET_RESOLUTION,
+    geometry.SOCKET_MATERIAL,
+    "几何",
+}
 assert interface_item_by_name[geometry.SOCKET_RADIUS].min_value == 0.0
 assert interface_item_by_name[geometry.SOCKET_RESOLUTION].min_value == 0
+assert interface_item_by_name[geometry.SOCKET_OBJECT_A].hide_in_modifier is True
+assert interface_item_by_name[geometry.SOCKET_OBJECT_B].hide_in_modifier is True
+assert interface_item_by_name[geometry.SOCKET_RADIUS].hide_in_modifier is False
+assert interface_item_by_name[geometry.SOCKET_RESOLUTION].hide_in_modifier is False
+assert interface_item_by_name[geometry.SOCKET_MATERIAL].hide_in_modifier is False
 assert all(
     any("\u4e00" <= ch <= "\u9fff" for ch in item.name)
     for item in group.interface.items_tree
@@ -174,7 +194,12 @@ assert all(
     for item in group.interface.items_tree
     if item.item_type == "SOCKET" and item.in_out == "INPUT"
 ), "every node group input socket needs a Chinese description"
-print("VERIFY: PASS node group sockets and descriptions are localized")
+node_types = [node.bl_idname for node in group.nodes]
+assert not any("GridBoolean" in name for name in node_types)
+assert any(node.bl_idname == "GeometryNodeSetShadeSmooth" for node in group.nodes)
+print("VERIFY: PASS key parameters exposed")
+print("VERIFY: PASS six-area graph has no internal cut or contact angle")
+
 solder_material = bpy.data.materials.get("Solder")
 assert_new_solder_material(solder_material)
 print("VERIFY: PASS new Solder material Principled BSDF settings and output link")
@@ -243,7 +268,6 @@ bpy.data.objects.remove(ring, do_unlink=True)
 cube.select_set(True)
 sphere.select_set(True)
 bpy.context.view_layer.objects.active = cube
-assert bpy.ops.object.solder_on_intersection.poll() is True
 assert bpy.ops.object.solder_on_intersection() == {"FINISHED"}
 ring = bpy.context.object
 fallback_material_id = geometry.socket_identifier(ring.modifiers[0].node_group, geometry.SOCKET_MATERIAL)
@@ -294,7 +318,7 @@ except RuntimeError as exc:
 else:
     assert rejection_result == {"CANCELLED"}
 assert bpy.data.objects.get("Solder Intersection") is None
-print("VERIFY: PASS non-intersecting meshes are rejected without creating a ring")
+print("VERIFY: PASS disjoint meshes produce no ring")
 
 sphere.location = (1.5, 0, 0)
 bpy.context.view_layer.update()
@@ -347,8 +371,6 @@ assert all(0.7 - 1e-6 <= x <= 1.4 + 1e-6 for x in redo_xs)
 evaluated.to_mesh_clear()
 print("VERIFY: PASS F9 redo updates the existing modifier instead of creating a ring")
 
-# The result has to be a watertight bead that hugs both walls at any contact
-# angle, and it has to stay that way when the objects move or rotate.
 PROFILE_RADIUS = 0.05
 PROFILE_RESOLUTION = 24
 SOLID_GAP = 1e-3
@@ -407,7 +429,6 @@ def release(trees):
 
 
 def bead_report(cube_obj, sphere_obj, ring_mesh):
-    """Signed-distance facts about the bead against both walls."""
     trees = surface_trees(cube_obj, sphere_obj)
     try:
         cube_tree, sphere_tree = trees[0][0], trees[1][0]
@@ -427,7 +448,7 @@ def bead_report(cube_obj, sphere_obj, ring_mesh):
     return deepest, near_a, near_b
 
 
-def build_bead(contact_angle, radius=PROFILE_RADIUS):
+def build_bead(radius=PROFILE_RADIUS):
     previous = bpy.data.objects.get("Solder Intersection")
     if previous is not None:
         bpy.data.objects.remove(previous, do_unlink=True)
@@ -436,11 +457,7 @@ def build_bead(contact_angle, radius=PROFILE_RADIUS):
     sphere.select_set(True)
     bpy.context.view_layer.objects.active = cube
     assert (
-        bpy.ops.object.solder_on_intersection(
-            radius=radius,
-            resolution=PROFILE_RESOLUTION,
-            contact_angle=contact_angle,
-        )
+        bpy.ops.object.solder_on_intersection(radius=radius, resolution=PROFILE_RESOLUTION)
         == {"FINISHED"}
     )
     ring_object = bpy.context.object
@@ -450,30 +467,7 @@ def build_bead(contact_angle, radius=PROFILE_RADIUS):
     return ring_object, evaluated_ring, evaluated_ring.to_mesh()
 
 
-profile_group = geometry.get_node_group()
-angle_socket = next(
-    item
-    for item in profile_group.interface.items_tree
-    if getattr(item, "in_out", None) == "INPUT" and item.name == geometry.SOCKET_CONTACT_ANGLE
-)
-assert abs(angle_socket.min_value - geometry.MIN_CONTACT_ANGLE) < 1e-6
-assert abs(angle_socket.max_value - geometry.MAX_CONTACT_ANGLE) < 1e-6
-assert abs(angle_socket.default_value - geometry.DEFAULT_CONTACT_ANGLE) < 1e-6
-angle_property = bpy.ops.object.solder_on_intersection.get_rna_type().properties["contact_angle"]
-assert abs(angle_property.default - geometry.DEFAULT_CONTACT_ANGLE) < 1e-6
-assert abs(angle_property.hard_min - geometry.MIN_CONTACT_ANGLE) < 1e-6
-assert abs(angle_property.hard_max - geometry.MAX_CONTACT_ANGLE) < 1e-6
-print(
-    "VERIFY: PASS contact angle range",
-    (angle_socket.min_value, angle_socket.max_value),
-    "default",
-    angle_socket.default_value,
-)
-
-# Every scenario must produce one watertight island that touches both walls and
-# never pokes into either solid.
 scene_variants = []
-volumes = {}
 for label, sphere_loc, sphere_rot in (
     ("base", (1.5, 0.0, 0.0), (0.0, 0.0, 0.0)),
     ("shifted", (1.5, 0.0, 0.9), (0.0, 0.0, 0.0)),
@@ -482,76 +476,46 @@ for label, sphere_loc, sphere_rot in (
     sphere.location = sphere_loc
     sphere.rotation_euler = sphere_rot
     depsgraph.update()
-    for contact_angle in (20.0, 70.0):
-        ring_obj, ring_ev, ring_mesh = build_bead(contact_angle)
-        assert len(ring_mesh.vertices) > 0, "contact angle %r on %s produced no geometry" % (
-            contact_angle,
-            label,
-        )
-        open_edges, crowded_edges = count_open_edges(ring_mesh)
-        assert open_edges == 0, "%s lost watertightness: %d open edges" % (label, open_edges)
-        assert crowded_edges == 0, "%s has %d non-manifold edges" % (label, crowded_edges)
-        islands = count_islands(ring_mesh)
-        assert islands == 1, "%s produced %d islands" % (label, islands)
-        deepest, near_a, near_b = bead_report(cube, sphere, ring_mesh)
-        assert deepest > -SOLID_GAP, "%s bead cuts %.6f into a solid" % (label, -deepest)
-        assert near_a > 0 and near_b > 0, "%s bead does not touch both walls (%d/%d)" % (
-            label,
-            near_a,
-            near_b,
-        )
-        volume = ring_mesh.calc_volume(signed=False) if hasattr(ring_mesh, "calc_volume") else 0.0
-        volumes.setdefault(label, {})[contact_angle] = volume
-        scene_variants.append((label, int(contact_angle), len(ring_mesh.vertices), islands,
-                               round(deepest, 6), near_a, near_b))
-        ring_ev.to_mesh_clear()
+    ring_obj, ring_ev, ring_mesh = build_bead()
+    assert len(ring_mesh.vertices) > 0, f"{label} produced no geometry"
+    open_edges, crowded_edges = count_open_edges(ring_mesh)
+    assert open_edges == 0, f"{label} lost watertightness: {open_edges} open edges"
+    assert crowded_edges == 0, f"{label} has {crowded_edges} non-manifold edges"
+    islands = count_islands(ring_mesh)
+    assert islands == 1, f"{label} produced {islands} islands"
+    _, near_a, near_b = bead_report(cube, sphere, ring_mesh)
+    assert near_a > 0 and near_b > 0, f"{label} bead does not touch both walls ({near_a}/{near_b})"
+    smooth_count = sum(1 for poly in ring_mesh.polygons if poly.use_smooth)
+    assert smooth_count == len(ring_mesh.polygons), f"{label} voxel bead is not smooth shaded"
+    scene_variants.append((label, len(ring_mesh.vertices), islands, near_a, near_b, smooth_count))
+    ring_ev.to_mesh_clear()
 sphere.location = (1.5, 0.0, 0.0)
 sphere.rotation_euler = (0.0, 0.0, 0.0)
 depsgraph.update()
-print("VERIFY: PASS watertight single island hugging both walls", scene_variants)
+print("VERIFY: PASS watertight single smooth voxel bead", scene_variants)
 
-# The contact angle has to move the bead. A bead that ignores it is the bug.
-narrow, narrow_ev, narrow_mesh = build_bead(20.0)
-narrow_faces = len(narrow_mesh.polygons)
-narrow_ev.to_mesh_clear()
-wide, wide_ev, wide_mesh = build_bead(70.0)
-wide_faces = len(wide_mesh.polygons)
-wide_ev.to_mesh_clear()
-assert narrow_faces != wide_faces, (
-    "contact angle changed nothing: %d faces at 20 degrees and %d at 70"
-    % (narrow_faces, wide_faces)
-)
-print("VERIFY: PASS contact angle changes the bead", (narrow_faces, wide_faces))
-
-# Nothing to solder means no ring: the operator rejects disjoint meshes.
-sphere.location = (20.0, 0.0, 0.0)
-depsgraph.update()
-bpy.ops.object.select_all(action="DESELECT")
+# Zero radius must return an empty result quickly instead of triggering a huge grid.
+bpy.data.objects.remove(bpy.context.object, do_unlink=True)
 cube.select_set(True)
 sphere.select_set(True)
 bpy.context.view_layer.objects.active = cube
-previous = bpy.data.objects.get("Solder Intersection")
-if previous is not None:
-    bpy.data.objects.remove(previous, do_unlink=True)
-try:
-    result = bpy.ops.object.solder_on_intersection(contact_angle=40.0)
-except RuntimeError as exc:
-    assert "所选网格没有相交" in str(exc)
-    result = {"CANCELLED"}
-assert result == {"CANCELLED"}, "disjoint meshes unexpectedly returned %r" % (result,)
-assert bpy.data.objects.get("Solder Intersection") is None, (
-    "disjoint meshes unexpectedly produced a ring"
-)
-sphere.location = (1.5, 0.0, 0.0)
+assert bpy.ops.object.solder_on_intersection(radius=0.0) == {"FINISHED"}
+zero_ring = bpy.context.object
+zero_ring.update_tag()
 depsgraph.update()
-print("VERIFY: PASS disjoint meshes produce no ring")
+zero_ev = zero_ring.evaluated_get(depsgraph)
+zero_mesh = zero_ev.to_mesh()
+assert len(zero_mesh.vertices) == 0, "radius=0 should produce empty geometry"
+zero_ev.to_mesh_clear()
+bpy.data.objects.remove(zero_ring, do_unlink=True)
+print("VERIFY: PASS zero radius returns empty geometry without voxel work")
 
 # A wider radius must widen the bead.
-thin_ring, thin_ev, thin_mesh = build_bead(40.0, radius=0.05)
+thin_ring, thin_ev, thin_mesh = build_bead(radius=0.05)
 thin_span = max(v.co.x for v in thin_mesh.vertices) - min(v.co.x for v in thin_mesh.vertices)
 thin_ev.to_mesh_clear()
 bpy.data.objects.remove(thin_ring, do_unlink=True)
-fat_ring, fat_ev, fat_mesh = build_bead(40.0, radius=0.10)
+fat_ring, fat_ev, fat_mesh = build_bead(radius=0.10)
 fat_span = max(v.co.x for v in fat_mesh.vertices) - min(v.co.x for v in fat_mesh.vertices)
 fat_ev.to_mesh_clear()
 bpy.data.objects.remove(fat_ring, do_unlink=True)
@@ -560,6 +524,7 @@ assert fat_span > thin_span, "radius 0.10 spread %.4f, radius 0.05 spread %.4f" 
     thin_span,
 )
 print("VERIFY: PASS radius widens the bead", (round(thin_span, 4), round(fat_span, 4)))
+
 bpy.ops.object.select_all(action="DESELECT")
 assert operator.poll(bpy.context) is False
 assert bpy.ops.object.solder_on_intersection.poll() is False

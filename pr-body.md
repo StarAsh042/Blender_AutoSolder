@@ -1,51 +1,32 @@
 ## Why
 
-用户报三个问题。第一，Contact Angle 及后续参数要用中文。第二，Sphere+Cube 一边贴合、一边巨缝。第三，移动物体后夹角变化，贴合变差，某些角度下焊锡突变成一根线或一个巨球。
+PR11 按用户批准的方案把 PR10 的体素管实现重排为六功能区管线，版本定为 0.9.0。它不合并，只作为独立 PR 交付。目标：去掉接触角逻辑；把节点图整理成「获取物体交界线→清理并改为平滑曲线→转换为体素（默认为平滑光影）→控制沿着物体面爬锡→控制焊锡剪影变化（后续开发）→控制焊锡表面形态（后续开发）」；侧栏和修改器只暴露关键参数。
 
-本 PR 解决第一条。第二条和第三条的根因已在运行时确认，但未修，见下方「未做」。
+## What changed
 
-## 做了什么
+- 删除接触角 socket、算子属性、逐点法线/楔角/ACOS 轴偏移链以及相关测试与旧原型脚本，节点组 schema 从 5 升到 6。
+- 节点图按六个中文功能区重组，使用 Set Shade Smooth 输出平滑光影；剪影与表面形态两个功能区保留为后续开发的直通占位。
+- 删除两个源物体的 SDF DIFFERENCE 内部裁切；焊锡直接由交界线扫掠圆管并体素化，不在源物体内部做裁剪。
+- 修改器只显示半径、截面分段数、材质；物体 A/B 在修改器面板隐藏但供算子赋值。侧栏保持单一操作入口，不暴露中间量。
+- 保留半径/分段数非负钳制和半径非正的几何节点旁路，避免退化为 1e-4 体素卡死。
+- 回归测试改为验证六功能区、无接触角/无内部裁切、平滑光影、水密单岛、贴两壁、相离拒绝、零半径空结果、半径加宽。
+- 插件版本从 0.9.2 改回 0.9.0。
 
-节点组接口与全部界面文案中文化。schema 由 2 升到 3。
+## Verification
 
-- 输入 socket：`物体 A`、`物体 B`、`半径`、`截面分段数`、`接触角`、`材质`。
-- 输出 socket 由 `Geometry` 改为 `几何`。
-- 每个输入 socket 补中文 `description`。
-- 六个节点 frame 标签改为 `输入`、`世界坐标几何`、`交界线`、`焊锡截面`、`焊锡环`、`输出`。
-- F9 面板：`bl_label` 为 `交界线焊锡`，`bl_description` 与 `接触角` 描述为中文。
-- 材质枚举首项由 `Default (Solder)` 改为 `默认（焊锡）`，描述改为 `使用默认焊锡材质。`。
-- 修改器名由 `Solder Ring` 改为 `焊锡环`。
-- 报错文案：`请选择恰好两个网格物体。`、`{obj} 不是闭合流形网格。`、`所选网格没有相交。`。
-- 回归脚本改用 UTF-8 解码，此前中文输出会让 harness 抛 `UnicodeDecodeError`。
+- python scripts/run_regression.py: REGRESSION: ALL PASS in 8.79s (final; 11.90s earlier run)
+- python -m ruff check .: All checks passed!
+- python -m compileall -q addons tests scripts: COMPILE_OK
+- grep 接触角/contact_angle/SOCKET_CONTACT_ANGLE/SDFGridBoolean/DIFFERENCE on addons and tests: no matches
+- Blender 5.3 end-to-end: six Chinese frames, socket schema 6, 0 open edges, 0 crowded edges, 1 island, all polygons smooth, disjoint rejection, radius=0 empty.
 
-## 故意没改
+## Notes
 
-材质名 `Solder` 保持英文。它是 `bpy.data.materials.get("Solder")` 的查找键，老场景已有该材质。改名会让旧文件静默新建一个重复材质，属性丢失。
+- 临时文件按要求放在 D:/dsh-tmp。
+- 本 PR 基于当前体素实现（PR10 头 1188f47），base 为 fix-per-seam-wedge-fit。
+- PR11 不合并。
+- EVIDENCE.md 记录实测与视觉目标；P0-EXEC.yml 记录 10 项验收；P1-TARGETS.yml 记录待人工视觉复核项。
 
-## 未做
-
-凹弧贴合度没修。根因是 `geometry.py` 用 `SampleCurve factor=0.5` 在整条交界线上取单点楔角，再用全局 `profile_flip` 铺同一个截面。实测倾斜场景拟合角跨 **24.08° 到 53.03°**、弧半径 0.02945 到 0.05071，所以会出现一侧贴合、一侧巨缝，以及焊锡突变成线或巨球。
-
-本 PR 只做中文化，不动几何。修复方案需另开 PR。
-
-## 验证
-
-`python scripts/run_regression.py` 全过，5.02s。
-
-```
-REGRESSION: syntax OK (9 files)
-VERIFY: PASS node group sockets and descriptions are localized
-VERIFY: PASS operator labels, descriptions and enum text are localized
-VERIFY: PASS closed concave profile stays watertight at contact angles (10.0, 20.0, 40.0) faces [360, 360, 360]
-VERIFY: PASS fitted contact angle error under 2 degrees (0.06, 0.07, 0.119) arc radius error (5.5e-05, 8.4e-05, 0.00029)
-VERIFY: ALL PASS
-REGRESSION: ALL PASS in 5.02s
-```
-
-`ruff check .` 全过。`python scripts/package_addon.py` 产出 `Blender_AutoSolder-0.9.0.zip`，5 个文件，6.97s。
-
-新增两条回归守卫，锁住 socket 名与描述全中文、frame 标签全中文、operator 文案与枚举首项。
-
-远端 CI 在 `c519893` 上四绿：`python` 9s、`blender` 38s、`security` 5s、`ci` 3s。
-
-[![](https://img.shields.io/badge/powered_by-dsh-4D6BFE?style=flat-square&logo=deepseek&logoColor=white)](https://github.com/deepseek-ai/deepseek-harness)
+<!-- dsh-badge:start -->
+<p align="center"><a href="https://github.com/deepseek-ai/DeepSeek-Harness"><img src="https://raw.githubusercontent.com/deepseek-ai/DeepSeek-Harness/main/assets/dsh-badge.svg" alt="Powered by DeepSeek Harness" /></a></p>
+<!-- dsh-badge:end -->
