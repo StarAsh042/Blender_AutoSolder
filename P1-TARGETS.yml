@@ -1,10 +1,10 @@
 version: 1
 targets:
   - id: V1
-    assert: 'Visual node-graph readability with labeled sub-groups'
+    assert: 'Visual confirmation in Blender node editor: red warning triangles gone, nodes equal-spaced and aligned, all Chinese labels fully visible'
     status: pending_human_review
     source: 'E3'
   - id: V2
-    assert: 'Visual bead wall contact and climb effect'
+    assert: 'Visual bead wall contact and climb effect unchanged'
     status: pending_human_review
     source: 'E3'

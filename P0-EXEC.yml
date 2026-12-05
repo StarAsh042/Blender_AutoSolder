@@ -1,87 +1,101 @@
 version: 1
-summary: { total: 12, passed: 12, failed: 0 }
+summary: { total: 14, passed: 14, failed: 0 }
 checks:
   - id: C1
     assert: 'Blender 5.3 regression passes with temp on D'
     run: 'export TEMP=D:/dsh-tmp TMP=D:/dsh-tmp TMPDIR=D:/dsh-tmp; python scripts/run_regression.py'
     expect: 'REGRESSION: ALL PASS'
-    measured: 'REGRESSION: ALL PASS in 6.55s'
+    measured: 'REGRESSION: ALL PASS in 6.66s; VERIFY: ALL PASS'
     result: pass
     source: 'F11'
   - id: C2
     assert: 'ruff check passes'
     run: 'python -m ruff check .'
     expect: 'All checks passed!'
-    measured: 'All checks passed!'
+    measured: 'All checks passed! [exit 0]'
     result: pass
-    source: 'C2'
+    source: 'C1'
   - id: C3
     assert: 'compileall passes'
     run: 'python -m compileall -q addons tests scripts'
     expect: 'COMPILE_OK'
-    measured: 'COMPILE_OK (exit 0)'
+    measured: 'COMPILE_EXIT=0'
     result: pass
-    source: 'C2'
+    source: 'C1'
   - id: C4
-    assert: 'Main graph has at least six real GeometryNodeGroup sub-groups'
+    assert: 'No invalid links in any node group (no red warning triangles)'
     run: 'blender --background --python tests/verify_addon.py'
-    expect: 'VERIFY: PASS real sub-groups'
-    measured: 'VERIFY: PASS real sub-groups: 6 active nested GeometryNodeGroup nodes (获取交界线/清理曲线/爬锡/体素/剪影预留/表面预留)'
+    expect: 'VERIFY: PASS all links valid'
+    measured: 'VERIFY: PASS all links valid; diagnostic: 7 groups, 77 links, 0 invalid'
     result: pass
-    source: 'F2 F6 A1'
+    source: 'F2 F3 F4'
   - id: C5
-    assert: 'Every node in main and sub groups has a Chinese label'
+    assert: 'Climb Sample Position inputs are fed by vector Position output'
     run: 'blender --background --python tests/verify_addon.py'
-    expect: 'VERIFY: PASS node labels'
-    measured: 'VERIFY: PASS node labels; all nodes in main and six active sub-groups have Chinese labels'
+    expect: 'VERIFY: PASS climb sample position vector'
+    measured: 'VERIFY: PASS climb sample position vector; GeometryNodeInputPosition -> both sample inputs'
     result: pass
-    source: 'F3 F8'
+    source: 'F2 F5'
   - id: C6
-    assert: 'Active voxel sub-group uses PointsToSDFGrid and has no CurveToMesh'
+    assert: 'Every node snaps to deterministic layout grid with adequate width'
     run: 'blender --background --python tests/verify_addon.py'
-    expect: 'VERIFY: PASS direct curve voxel'
-    measured: 'VERIFY: PASS direct curve voxel; voxel sub-group has GeometryNodePointsToSDFGrid and no GeometryNodeCurveToMesh'
+    expect: 'VERIFY: PASS node layout grid'
+    measured: 'VERIFY: PASS node layout grid; GRID_STEP=20, all nodes snapped, width >= 150'
     result: pass
-    source: 'F4 F5 A2'
+    source: 'F7'
   - id: C7
-    assert: 'Labeled soft-tube backup sub-group exists but is not connected to output'
+    assert: 'Every node label fits inside its width (no truncation)'
     run: 'blender --background --python tests/verify_addon.py'
-    expect: 'VERIFY: PASS soft tube backup'
-    measured: 'VERIFY: PASS soft tube backup; 子组 备用软管（后续实时编辑优化） contains CurveToMesh and is not an active instance'
+    expect: 'VERIFY: PASS full node labels'
+    measured: 'VERIFY: PASS full node labels; label_width(cap=False) <= node.width for all nodes'
     result: pass
-    source: 'A2'
+    source: 'F7 F8'
   - id: C8
-    assert: 'N-panel exposes radius/resolution/material inline and operator has no dialog invoke'
+    assert: 'Six active real subgroups, per-node Chinese labels, direct curve voxel, backup soft tube'
     run: 'blender --background --python tests/verify_addon.py'
-    expect: 'VERIFY: PASS inline panel params'
-    measured: 'VERIFY: PASS inline panel params; sidebar props solder_radius, solder_resolution, solder_climb, solder_material_name; operator has no dialog invoke'
+    expect: 'VERIFY: PASS real sub-groups / node labels / direct curve voxel / soft tube backup'
+    measured: 'VERIFY: PASS real sub-groups (6 active), node labels, direct curve voxel, soft tube backup'
     result: pass
-    source: 'F9'
+    source: 'F10'
   - id: C9
-    assert: 'Climb sub-group has SampleNearestSurface and SetPosition and climb changes geometry'
+    assert: 'Inline panel params and climb geometry response preserved'
     run: 'blender --background --python tests/verify_addon.py'
-    expect: 'VERIFY: PASS climb response'
-    measured: 'VERIFY: PASS climb sub-group and climb response; span 0.1984 at climb=0 vs 0.2560 at climb=1'
+    expect: 'VERIFY: PASS inline panel params and climb response'
+    measured: 'VERIFY: PASS inline panel params; VERIFY: PASS climb response (0.1983, 0.2561)'
     result: pass
-    source: 'F7 A3'
+    source: 'F9 F10'
   - id: C10
-    assert: 'Two reserved future sub-groups exist and are pass-through'
-    run: 'blender --background --python tests/verify_addon.py'
-    expect: 'VERIFY: PASS reserved sub-groups'
-    measured: 'VERIFY: PASS reserved sub-groups; both are real nested groups with labeled frames and GroupInput→GroupOutput pass-through'
-    result: pass
-    source: 'A4'
-  - id: C11
     assert: 'Bead watertight single island, disjoint rejected, radius<=0 empty'
     run: 'python scripts/run_regression.py'
     expect: 'VERIFY: PASS ...'
-    measured: 'base/shifted/tilted: 0 open edges, 0 crowded edges, islands=1, all faces smooth; disjoint rejected; negative clamped; radius=0 empty'
+    measured: 'watertight single island base/shifted/tilted (0 open, 0 crowded, islands=1, all smooth); disjoint rejected; radius=0 empty; radius widens (0.1135, 0.2272)'
     result: pass
-    source: 'E1 E2 E4'
+    source: 'E1'
+  - id: C11
+    assert: 'Forbidden symbols (contact angle / internal cut) absent from addon source'
+    run: 'grep -rE "Contact Angle|接触角|GridBoolean|DIFFERENCE" addons/Blender_AutoSolder --include="*.py" || echo NO_FORBIDDEN_IN_ADDON'
+    expect: 'NO_FORBIDDEN_IN_ADDON'
+    measured: 'NO_FORBIDDEN_IN_ADDON'
+    result: pass
+    source: 'C1'
   - id: C12
-    assert: 'Version 0.9.0, schema 7, PR11 open/unmerged with Why body'
+    assert: 'Version 0.9.0, schema 7, PR11 open/unmerged with Why body and badge'
     run: 'grep + gh pr view 11'
     expect: 'version (0, 9, 0), schema 7, OPEN, body starts ## Why'
-    measured: 'version (0, 9, 0); schema 7; PR11 OPEN/unmerged; body starts ## Why'
+    measured: 'version (0, 9, 0); SCHEMA_VERSION = 7; branch refactor/six-area-pipeline; PR11 OPEN/unmerged; pr-body starts ## Why with dsh badge'
     result: pass
-    source: 'F1 F13 C3'
+    source: 'F10 C2 C3'
+  - id: C13
+    assert: 'All temp artifacts confined to D:/dsh-tmp'
+    run: 'grep -R "C:/" scripts/run_regression.py tests/verify_addon.py || echo NO_C_TEMP'
+    expect: 'NO_C_TEMP'
+    measured: 'NO_C_TEMP'
+    result: pass
+    source: 'F11'
+  - id: C14
+    assert: 'Packaged zip builds at 0.9.0'
+    run: 'python scripts/package_addon.py'
+    expect: 'Blender_AutoSolder-0.9.0.zip'
+    measured: 'PACKAGE: dist/Blender_AutoSolder-0.9.0.zip root: Blender_AutoSolder files: 5 elapsed: 8.51s; installed zip exposes the solder operator'
+    result: pass
+    source: 'F10'

@@ -142,6 +142,54 @@ for grp in all_groups:
     unlabeled = [node.name for node in grp.nodes if not node.label or not any("\u4e00" <= ch <= "\u9fff" for ch in node.label)]
     assert not unlabeled, f"{grp.name} has unlabeled nodes: {unlabeled}"
 print("VERIFY: PASS node labels")
+
+# Every link in every node group must be valid (no red warning triangles).
+for grp in all_groups:
+    for link in grp.links:
+        assert link.is_valid, (
+            f"{grp.name}: invalid link {link.from_node.name}.{link.from_socket.name} "
+            f"-> {link.to_node.name}.{link.to_socket.name}"
+        )
+print("VERIFY: PASS all links valid")
+
+# The climb subgroup's Sample Position inputs must be fed by a vector output,
+# never by geometry (Geometry -> Vector is the red-link bug from the screenshot).
+climb_group = bpy.data.node_groups[geometry.SUBGROUP_NAMES[2]]
+for sample in [n for n in climb_group.nodes if n.bl_idname == "GeometryNodeSampleNearestSurface"]:
+    sample_links = [link for link in climb_group.links if link.to_socket == sample.inputs["Sample Position"]]
+    assert len(sample_links) == 1, f"{sample.name} must have exactly one Sample Position link"
+    source = sample_links[0].from_socket
+    assert source.bl_idname == "NodeSocketVector", (
+        f"{sample.name}: Sample Position source is {source.bl_idname}, expected NodeSocketVector"
+    )
+    assert sample_links[0].from_node.bl_idname == "GeometryNodeInputPosition", (
+        f"{sample.name}: Sample Position must come from GeometryNodeInputPosition"
+    )
+print("VERIFY: PASS climb sample position vector")
+
+# Node layout: every ordinary child of a frame snaps to the deterministic grid.
+GRID = geometry.GRID_STEP
+for grp in all_groups:
+    for node in grp.nodes:
+        if node.type == "FRAME":
+            continue
+        x, y = node.location.x, node.location.y
+        assert abs(x - round(x / GRID) * GRID) <= 1, f"{grp.name}/{node.name}: x={x} off grid"
+        assert abs(y - round(y / GRID) * GRID) <= 1, f"{grp.name}/{node.name}: y={y} off grid"
+        assert node.width >= geometry.NODE_WIDTH_MIN, f"{grp.name}/{node.name}: width {node.width} too small"
+print("VERIFY: PASS node layout grid")
+
+# Labels must fit inside the node width (no truncated Chinese labels).
+for grp in all_groups:
+    for node in grp.nodes:
+        if node.type == "FRAME":
+            continue
+        needed = geometry.label_width(node.label, cap=False)
+        assert node.width >= needed, (
+            f"{grp.name}/{node.name}: label {node.label!r} needs width {needed}, got {node.width}"
+        )
+print("VERIFY: PASS full node labels")
+
 operator_props = bpy.ops.object.solder_on_intersection.get_rna_type().properties
 assert bpy.types.OBJECT_OT_solder_on_intersection.bl_description == "æ²¿ä¸¤ä¸ªé€‰ä¸­çš„é—­åˆç½‘æ ¼çš„äº¤ç•Œçº¿åˆ›å»ºç„Šé”¡çŽ¯ã€‚"
 assert bpy.types.OBJECT_OT_solder_on_intersection.bl_label == "äº¤ç•Œçº¿ç„Šé”¡"
@@ -262,4 +310,341 @@ print("VERIFY: PASS new Solder material Principled BSDF settings and output link
 print("VERIFY: PASS radius and resolution minimum values are zero")
 
 bpy.data.objects.remove(ring, do_unlink=True)
-cubŸùé¼­zÊ&ŠÛ^vwG2ÂfÆÆ&6µöÖFW&–Åö–B’çfÇVRÓÒ6öÆFW%öÖFW&–À§&–çB‚%dU$”e“¢52FVfVÇB6öÆFW"ÖFW&–ÂfÆÆ&6²" ¦'’æFFæö&¦V7G2ç&VÖ÷fR‡&–ærÂFõ÷VæÆ–æ³ÕG'VR§6öÆFW%öÖFW&–ÂææÖRÒ$vVæW&FVB6öÆFW" ¦W†—7F–æu÷6öÆFW"Ò'’æFFæÖFW&–Ç2ææWr‚$W†—7F–ær6öÆFW""¦W†—7F–æu÷6öÆFW"ææöFU÷G&VRææöFW2æ6ÆV"‚¦W†—7F–æuö÷WGWBÒW†—7F–æu÷6öÆFW"ææöFU÷G&VRææöFW2ææWr‚%6†FW$æöFT÷WGWDÖFW&–Â"¦W†—7F–æu÷&–æ6—ÆVBÒW†—7F–æu÷6öÆFW"ææöFU÷G&VRææöFW2ææWr‚%6†FW$æöFT'6Fe&–æ6—ÆVB"¦W†—7F–æu÷&–æ6—ÆVBæ–çWG5²$ÖWFÆÆ–2%ÒæFVfVÇE÷fÇVRÒã#P¦W†—7F–æu÷&–æ6—ÆVBæ–çWG5²%&÷Vv†æW72%ÒæFVfVÇE÷fÇVRÒãsP¦W†—7F–æu÷6öÆFW"ææöFU÷G&VRæÆ–æ·2ææWr†W†—7F–æu÷&–æ6—ÆVBæ÷WGWG5²$%4Db%ÒÂW†—7F–æuö÷WGWBæ–çWG5²%7W&f6R%Ò¦W†—7F–æu÷6öÆFW"ææÖRÒ%6öÆFW" ¦W†—7F–æu÷6öÆFW%÷ö–çFW"ÒW†—7F–æu÷6öÆFW"æ5÷ö–çFW"‚¦76W'B'’æFFæÖFW&–Ç2ævWB‚%6öÆFW""’—2W†—7F–æu÷6öÆFW ¦76W'B'’æFFæÖFW&–Ç2ævWB‚%6öÆFW""’—2æ÷B6öÆFW%öÖFW&–À¦7V&Rç6VÆV7E÷6WB…G'VR§7†W&Rç6VÆV7E÷6WB…G'VR¦'’æ6öçFW‡Bçf–WuöÆ–W"æö&¦V7G2æ7F—fRÒ7V&P¦76W'B'’æ÷2æö&¦V7Bç6öÆFW%ööåö–çFW'6V7F–öâ‚’ÓÒ²$d”ä•4„TB'Ð§&–ærÒ'’æ6öçFW‡Bæö&¦V7@¦ÖFW&–Åö–BÒvVöÖWG'’ç6ö6¶WEö–FVçF–f–W"‡&–æræÖöF–f–W'5³ÒææöFUöw&÷WÂvVöÖWG'’å4ô4´UEôÔDU$”Â¦–çWG2Ò&–æræÖöF–f–W'5³Òç&÷W'F–W2æ–çWG0¦76W'BvWFGG"†–çWG2ÂÖFW&–Åö–B’çfÇVRÓÒW†—7F–æu÷6öÆFW ¦76W'BW†—7F–æu÷&–æ6—ÆVBæ–çWG5²$ÖWFÆÆ–2%ÒæFVfVÇE÷fÇVRÓÒã#P¦76W'BW†—7F–æu÷&–æ6—ÆVBæ–çWG5²%&÷Vv†æW72%ÒæFVfVÇE÷fÇVRÓÒãsP¦76W'B'’æFFæÖFW&–Ç2ævWB‚%6öÆFW""’æ5÷ö–çFW"‚’ÓÒW†—7F–æu÷6öÆFW%÷ö–çFW ¦76W'B'’æFFæÖFW&–Ç2ævWB‚$vVæW&FVB6öÆFW""’æ5÷ö–çFW"‚’ÒW†—7F–æu÷6öÆFW%÷ö–çFW §&–çB‚%dU$”e“¢52W†—7F–ær6öÆFW"ÖFW&–Â—2&W6W'fVB" ¦'’æFFæö&¦V7G2ç&VÖ÷fR‡&–ærÂFõ÷VæÆ–æ³ÕG'VR¦'’æ÷2æö&¦V7Bç6VÆV7EöÆÂ†7F–öãÒ$DU4TÄT5B"§7†W&RæÆö6F–öâÒƒ#ÂÂ¦'’æ6öçFW‡Bçf–WuöÆ–W"çWFFR‚¦7V&Rç6VÆV7E÷6WB…G'VR§7†W&Rç6VÆV7E÷6WB…G'VR¦'’æ6öçFW‡Bçf–WuöÆ–W"æö&¦V7G2æ7F—fRÒ7V&P¦76W'B÷W&F÷"çöÆÂ†'’æ6öçFW‡B’—2G'VP¦76W'B'’æ÷2æö&¦V7Bç6öÆFW%ööåö–çFW'6V7F–öâçöÆÂ‚’—2G'VP§G'“ ¢&V¦V7F–öå÷&W7VÇBÒ'’æ÷2æö&¦V7Bç6öÆFW%ööåö–çFW'6V7F–öâ‚¦W†6WB'VçF–ÖTW'&÷"2W†3 ¢76W'B.h˜˜ž{ÙjÎk*iÈžy»ŽKªN8""–â7G"†W†2¦VÇ6S ¢76W'B&V¦V7F–öå÷&W7VÇBÓÒ²$4ä4TÄÄTB'Ð¦76W'B'’æFFæö&¦V7G2ævWB‚%6öÆFW"–çFW'6V7F–öâ"’—2æöæP§&–çB‚%dU$”e“¢52F—6¦ö–çBÖW6†W2&öGV6Ræò&–ær" §7†W&RæÆö6F–öâÒƒãRÂÂ¦'’æ6öçFW‡Bçf–WuöÆ–W"çWFFR‚¦7V&Rç6VÆV7E÷6WB…G'VR§7†W&Rç6VÆV7E÷6WB…G'VR¦'’æ6öçFW‡Bçf–WuöÆ–W"æö&¦V7G2æ7F—fRÒ7V&P¦76W'B'’æ÷2æö&¦V7Bç6öÆFW%ööåö–çFW'6V7F–öâ‡&W6öÇWF–öãÓ‚’ÓÒ²$d”ä•4„TB'Ð§&–ærÒ'’æ6öçFW‡Bæö&¦V7@¦76W'B&–ærææÖRÓÒ%6öÆFW"–çFW'6V7F–öâ §&W6öÇWF–öåö–BÒvVöÖWG'’ç6ö6¶WEö–FVçF–f–W"‡&–æræÖöF–f–W'5³ÒææöFUöw&÷WÂvVöÖWG'’å4ô4´UEõ$U4ôÅUD”ôâ§&W6öÇWF–öåö–çWG2Ò&–æræÖöF–f–W'5³Òç&÷W'F–W2æ–çWG0¦76W'BvWFGG"‡&W6öÇWF–öåö–çWG2Â&W6öÇWF–öåö–B’çfÇVRÓÒ€§&–ærçWFFU÷Fr‚¦FW6w&‚çWFFR‚¦WfÇVFVBÒ&–æræWfÇVFVEövWB†FW6w&‚¦ÖW6‚ÒWfÇVFVBçFõöÖW6‚‚§&W6öÇWF–öå÷‡2Ò·bæ6òç‚f÷"b–âÖW6‚çfW'F–6W5Ð¦76W'BÆVâ‡&W6öÇWF–öå÷‡2’âÂ'&W6öÇWF–öãÓ‚&–ær†2æòvVöÖWG'’ ¦76W'BÆÂƒãƒRÃÒ‚ÃÒã#Rf÷"‚–â&W6öÇWF–öå÷‡2’Â'&W6öÇWF–öãÓ‚&–ærvVöÖWG'’—2–çfÆ–B ¦WfÇVFVBçFõöÖW6…ö6ÆV"‚§&–çB‚%dU$”e“¢52&W6öÇWF–öâ&÷W'G’6WG2ÖöF–f–W"–çWBæB&–ærvVöÖWG'’" ¦'’æFFæö&¦V7G2ç&VÖ÷fR‡&–ærÂFõ÷VæÆ–æ³ÕG'VR¦'’æ÷2æö&¦V7Bç6VÆV7EöÆÂ†7F–öãÒ$DU4TÄT5B"¦7V&Rç6VÆV7E÷6WB…G'VR§7†W&Rç6VÆV7E÷6WB…G'VR¦'’æ6öçFW‡Bçf–WuöÆ–W"æö&¦V7G2æ7F—fRÒ7V&P¦76W'B'’æ÷2æö&¦V7Bç6öÆFW%ööåö–çFW'6V7F–öâ‡&F—W3ÓãR’ÓÒ²$d”ä•4„TB'Ð§&–ærÒ'’æ6öçFW‡Bæö&¦V7@¦76W'BÆVâ…¶òf÷"ò–â'’æFFæö&¦V7G2–bòææÖRç7F'G7v—F‚‚%6öÆFW"–çFW'6V7F–öâ"•Ò’ÓÒ¦76W'B&–ærævWB‚'6öÆFW%öö&¦V7Eö"’ÓÒ7V&RææÖP¦76W'B&–ærævWB‚'6öÆFW%öö&¦V7Eö""’ÓÒ7†W&RææÖP¦'’æ÷2æö&¦V7Bç6VÆV7EöÆÂ†7F–öãÒ$DU4TÄT5B"¦7V&Rç6VÆV7E÷6WB…G'VR§7†W&Rç6VÆV7E÷6WB…G'VR¦'’æ6öçFW‡Bçf–WuöÆ–W"æö&¦V7G2æ7F—fRÒ7V&P¦76W'B'’æ÷2æö&¦V7Bç6öÆFW%ööåö–çFW'6V7F–öâ‡&F—W3Óã"’ÓÒ²$d”ä•4„TB'Ð¦76W'BÆVâ…¶òf÷"ò–â'’æFFæö&¦V7G2–bòææÖRç7F'G7v—F‚‚%6öÆFW"–çFW'6V7F–öâ"•Ò’ÓÒ¦76W'B'’æ6öçFW‡Bæö&¦V7BÓÒ&–æp§&VFõö–çWG2Ò&–æræÖöF–f–W'5³Òç&÷W'F–W2æ–çWG0§&VFõ÷&F—W5ö–BÒvVöÖWG'’ç6ö6¶WEö–FVçF–f–W"‡&–æræÖöF–f–W'5³ÒææöFUöw&÷WÂvVöÖWG'’å4ô4´UEõ$D•U2¦76W'B'2†vWFGG"‡&VFõö–çWG2Â&VFõ÷&F—W5ö–B’çfÇVRÒã"’ÂRÓ`§&–ærçWFFU÷Fr‚¦FW6w&‚çWFFR‚¦WfÇVFVBÒ&–æræWfÇVFVEövWB†FW6w&‚¦ÖW6‚ÒWfÇVFVBçFõöÖW6‚‚§&VFõ÷‡2Ò·bæ6òç‚f÷"b–âÖW6‚çfW'F–6W5Ð¦76W'BÆVâ‡&VFõ÷‡2’â ¦76W'BÆÂƒãrÒRÓbÃÒ‚ÃÒãB²RÓbf÷"‚–â&VFõ÷‡2¦WfÇVFVBçFõöÖW6…ö6ÆV"‚§&–çB‚%dU$”e“¢52c’&VFòWFFW2F†RW†—7F–ærÖöF–f–W"–ç7FVBöb7&VF–ær&–ær" ¥$ôd”ÄUõ$D•U2ÒãP¥$ôd”ÄUõ$U4ôÅUD”ôâÒ#@¥4ôÄ”EôtÒRÓ0  ¦FVb6÷VçEö÷VåöVFvW2†ÖW6‚“ ¢VF—EöÖW6‚Ò&ÖW6‚ææWr‚¢VF—EöÖW6‚æg&öÕöÖW6‚†ÖW6‚¢÷VåöVFvW2Ò7VÒƒf÷"VFvR–âVF—EöÖW6‚æVFvW2–bÆVâ†VFvRæÆ–æµöf6W2’ÓÒ¢7&÷vFVEöVFvW2Ò7VÒƒf÷"VFvR–âVF—EöÖW6‚æVFvW2–bÆVâ†VFvRæÆ–æµöf6W2’â"¢VF—EöÖW6‚æg&VR‚¢&WGW&â÷VåöVFvW2Â7&÷vFVEöVFvW0  ¦FVb6÷VçEö—6ÆæG2†ÖW6‚“ ¢VF—EöÖW6‚Ò&ÖW6‚ææWr‚¢VF—EöÖW6‚æg&öÕöÖW6‚†ÖW6‚¢VF—EöÖW6‚çfW'G2æVç7W&UöÆöö·W÷F&ÆR‚¢6VVâÒ6WB‚¢—6ÆæG2Ò ¢f÷"7F'B–âVF—EöÖW6‚çfW'G3 ¢–b7F'Bæ–æFW‚–â6VVã ¢6öçF–çVP¢—6ÆæG2³Ò¢7F6²Ò·7F'EÐ¢v†–ÆR7F6³ ¢7W'&VçBÒ7F6²ç÷‚¢–b7W'&VçBæ–æFW‚–â6VVã ¢6öçF–çVP¢6VVâæFB†7W'&VçBæ–æFW‚¢f÷"VFvR–â7W'&VçBæÆ–æµöVFvW3 ¢÷F†W"ÒVFvRæ÷F†W%÷fW'B†7W'&VçB¢–b÷F†W"æ–æFW‚æ÷B–â6VVã ¢7F6²æVæB†÷F†W"¢VF—EöÖW6‚æg&VR‚¢&WGW&â—6ÆæG0  ¦FVb7W&f6U÷G&VW2‚¦ö&¦V7G2“ ¢G&VW2ÒµÐ¢f÷"ö&¢–âö&¦V7G3 ¢WbÒö&¢æWfÇVFVEövWB†FW6w&‚¢'V–ÇBÒWbçFõöÖW6‚‚¢&ÒÒ&ÖW6‚ææWr‚¢&Òæg&öÕöÖW6‚†'V–ÇB¢&ÖW6‚æ÷2çG&ç6f÷&Ò†&ÒÂÖG&—ƒÖö&¢æÖG&—…÷v÷&ÆBÂfW'G3Ö&ÒçfW'G2¢&Òææ÷&ÖÅ÷WFFR‚¢G&VW2æVæB‚„%d…G&VRäg&öÔ$ÖW6‚†&Ò’ÂWbÂ&Ò’¢&WGW&âG&VW0  ¦FVb&VÆV6R‡G&VW2“ ¢f÷"G&VRÂWbÂ&Ò–âG&VW3 ¢&Òæg&VR‚¢WbçFõöÖW6…ö6ÆV"‚  ¦FVb&VE÷&W÷'B†7V&Uöö&¢Â7†W&Uöö&¢Â&–æuöÖW6‚“ ¢G&VW2Ò7W&f6U÷G&VW2†7V&Uöö&¢Â7†W&Uöö&¢¢G'“ ¢7V&U÷G&VRÂ7†W&U÷G&VRÒG&VW5³Õ³ÒÂG&VW5³Õ³Ð¢FVWW7BÒã ¢æV%öÒæV%ö"Ò ¢f÷"fW'FW‚–â&–æuöÖW6‚çfW'F–6W3 ¢6òÒfW'FW‚æ6ð¢FÒ7V&U÷G&VRæf–æEöæV&W7B†6ò•³5Ð¢F"Ò7†W&U÷G&VRæf–æEöæV&W7B†6ò•³5Ð¢FVWW7BÒÖ–â†FVWW7BÂFÂF"¢–b'2†F’Â4ôÄ”Eôt ¢æV%ö³Ò¢–b'2†F"’Â4ôÄ”Eôt ¢æV%ö"³Ò¢f–æÆÇ“ ¢&VÆV6R‡G&VW2¢&WGW&âFVWW7BÂæV%öÂæV%ö   ¦FVb'V–ÆEö&VB‡&F—W3Õ$ôd”ÄUõ$D•U2Â6Æ–Ö#ÓãR“ ¢&Wf–÷W2Ò'’æFFæö&¦V7G2ævWB‚%6öÆFW"–çFW'6V7F–öâ"¢–b&Wf–÷W2—2æ÷BæöæS ¢'’æFFæö&¦V7G2ç&VÖ÷fR‡&Wf–÷W2ÂFõ÷VæÆ–æ³ÕG'VR¢'’æ÷2æö&¦V7Bç6VÆV7EöÆÂ†7F–öãÒ$DU4TÄT5B"¢7V&Rç6VÆV7E÷6WB…G'VR¢7†W&Rç6VÆV7E÷6WB…G'VR¢'’æ6öçFW‡Bçf–WuöÆ–W"æö&¦V7G2æ7F—fRÒ7V&P¢76W'B€¢'’æ÷2æö&¦V7Bç6öÆFW%ööåö–çFW'6V7F–öâ‡&F—W3×&F—W2Â&W6öÇWF–öãÕ$ôd”ÄUõ$U4ôÅUD”ôâÂ6Æ–Ö#Ö6Æ–Ö"¢ÓÒ²$d”ä•4„TB'Ð¢¢&–æuöö&¦V7BÒ'’æ6öçFW‡Bæö&¦V7@¢&–æuöö&¦V7BçWFFU÷Fr‚¢FW6w&‚çWFFR‚¢WfÇVFVE÷&–ærÒ&–æuöö&¦V7BæWfÇVFVEövWB†FW6w&‚¢&WGW&â&–æuöö&¦V7BÂWfÇVFVE÷&–ærÂWfÇVFVE÷&–ærçFõöÖW6‚‚  §66VæU÷f&–çG2ÒµÐ¦f÷"Æ&VÂÂ7†W&UöÆö2Â7†W&U÷&÷B–â€¢‚&&6R"ÂƒãRÂãÂã’ÂƒãÂãÂã’’À¢‚'6†–gFVB"ÂƒãRÂãÂã’’ÂƒãÂãÂã’’À¢‚'F–ÇFVB"ÂƒãRÂãÂã’ÂƒãÂÖF‚ç&F–ç2ƒ3ã’Âã’’À¢“ ¢7†W&RæÆö6F–öâÒ7†W&UöÆö0¢7†W&Rç&÷FF–öåöWVÆW"Ò7†W&U÷&÷@¢FW6w&‚çWFFR‚¢&–æuöö&¢Â&–æuöWbÂ&–æuöÖW6‚Ò'V–ÆEö&VB‚¢76W'BÆVâ‡&–æuöÖW6‚çfW'F–6W2’âÂb'¶Æ&VÇÒ&öGV6VBæòvVöÖWG'’ ¢÷VåöVFvW2Â7&÷vFVEöVFvW2Ò6÷VçEö÷VåöVFvW2‡&–æuöÖW6‚¢76W'B÷VåöVFvW2ÓÒÂb'¶Æ&VÇÒÆ÷7BvFW'F–v‡FæW73¢¶÷VåöVFvW7Ò÷VâVFvW2 ¢76W'B7&÷vFVEöVFvW2ÓÒÂb'¶Æ&VÇÒ†2¶7&÷vFVEöVFvW7ÒæöâÖÖæ–föÆBVFvW2 ¢—6ÆæG2Ò6÷VçEö—6ÆæG2‡&–æuöÖW6‚¢76W'B—6ÆæG2ÓÒÂb'¶Æ&VÇÒ&öGV6VB¶—6ÆæG7Ò—6ÆæG2 ¢òÂæV%öÂæV%ö"Ò&VE÷&W÷'B†7V&RÂ7†W&RÂ&–æuöÖW6‚¢76W'BæV%öâæBæV%ö"âÂb'¶Æ&VÇÒ&VBFöW2æ÷BF÷V6‚&÷F‚vÆÇ2‡¶æV%öÒ÷¶æV%ö'Ò’ ¢6Öö÷F…ö6÷VçBÒ7VÒƒf÷"öÇ’–â&–æuöÖW6‚çöÇ–vöç2–böÇ’çW6U÷6Öö÷F‚¢76W'B6Öö÷F…ö6÷VçBÓÒÆVâ‡&–æuöÖW6‚çöÇ–vöç2’Âb'¶Æ&VÇÒf÷†VÂ&VB—2æ÷B6Öö÷F‚6†FVB ¢66VæU÷f&–çG2æVæB‚†Æ&VÂÂÆVâ‡&–æuöÖW6‚çfW'F–6W2’Â—6ÆæG2ÂæV%öÂæV%ö"Â6Öö÷F…ö6÷VçB’¢&–æuöWbçFõöÖW6…ö6ÆV"‚§7†W&RæÆö6F–öâÒƒãRÂãÂã§7†W&Rç&÷FF–öåöWVÆW"ÒƒãÂãÂã¦FW6w&‚çWFFR‚§&–çB‚%dU$”e“¢52vFW'F–v‡B6–ævÆR6Öö÷F‚f÷†VÂ&VB"Â66VæU÷f&–çG2 ¢2¦W&ò&F—W2×W7B&WGW&ââV×G’&W7VÇBV–6¶Ç’–ç7FVBöbG&–vvW&–ær‡VvRw&–Bà¦'’æFFæö&¦V7G2ç&VÖ÷fR†'’æ6öçFW‡Bæö&¦V7BÂFõ÷VæÆ–æ³ÕG'VR¦7V&Rç6VÆV7E÷6WB…G'VR§7†W&Rç6VÆV7E÷6WB…G'VR¦'’æ6öçFW‡Bçf–WuöÆ–W"æö&¦V7G2æ7F—fRÒ7V&P¦76W'B'’æ÷2æö&¦V7Bç6öÆFW%ööåö–çFW'6V7F–öâ‡&F—W3Óã’ÓÒ²$d”ä•4„TB'Ð§¦W&õ÷&–ærÒ'’æ6öçFW‡Bæö&¦V7@§¦W&õ÷&–ærçWFFU÷Fr‚¦FW6w&‚çWFFR‚§¦W&õöWbÒ¦W&õ÷&–æræWfÇVFVEövWB†FW6w&‚§¦W&õöÖW6‚Ò¦W&õöWbçFõöÖW6‚‚¦76W'BÆVâ‡¦W&õöÖW6‚çfW'F–6W2’ÓÒÂ'&F—W3Ó6†÷VÆB&öGV6RV×G’vVöÖWG'’ §¦W&õöWbçFõöÖW6…ö6ÆV"‚¦'’æFFæö&¦V7G2ç&VÖ÷fR‡¦W&õ÷&–ærÂFõ÷VæÆ–æ³ÕG'VR§&–çB‚%dU$”e“¢52¦W&ò&F—W2&WGW&ç2V×G’vVöÖWG'’v—F†÷WBf÷†VÂv÷&²" ¢2v–FW"&F—W2×W7Bv–FVâF†R&VBà§F†–å÷&–ærÂF†–åöWbÂF†–åöÖW6‚Ò'V–ÆEö&VB‡&F—W3ÓãR§F†–å÷7âÒÖ‚‡bæ6òç‚f÷"b–âF†–åöÖW6‚çfW'F–6W2’ÒÖ–â‡bæ6òç‚f÷"b–âF†–åöÖW6‚çfW'F–6W2§F†–åöWbçFõöÖW6…ö6ÆV"‚¦'’æFFæö&¦V7G2ç&VÖ÷fR‡F†–å÷&–ærÂFõ÷VæÆ–æ³ÕG'VR¦fE÷&–ærÂfEöWbÂfEöÖW6‚Ò'V–ÆEö&VB‡&F—W3Óã¦fE÷7âÒÖ‚‡bæ6òç‚f÷"b–âfEöÖW6‚çfW'F–6W2’ÒÖ–â‡bæ6òç‚f÷"b–âfEöÖW6‚çfW'F–6W2¦fEöWbçFõöÖW6…ö6ÆV"‚¦'’æFFæö&¦V7G2ç&VÖ÷fR†fE÷&–ærÂFõ÷VæÆ–æ³ÕG'VR¦76W'BfE÷7ââF†–å÷7âÂ'&F—W2ã7&VBRãFbÂ&F—W2ãR7&VBRãFb"R€¢fE÷7âÀ¢F†–å÷7âÀ¢§&–çB‚%dU$”e“¢52&F—W2v–FVç2F†R&VB"Â‡&÷VæB‡F†–å÷7âÂB’Â&÷VæB†fE÷7âÂB’’ ¦Æ÷u÷&–ærÂÆ÷uöWbÂÆ÷uöÖW6‚Ò'V–ÆEö&VB‡&F—W3ÓãÂ6Æ–Ö#Óã¦Æ÷u÷7âÒÖ‚‡bæ6òç‚f÷"b–âÆ÷uöÖW6‚çfW'F–6W2’ÒÖ–â‡bæ6òç‚f÷"b–âÆ÷uöÖW6‚çfW'F–6W2¦Æ÷uöWbçFõöÖW6…ö6ÆV"‚¦'’æFFæö&¦V7G2ç&VÖ÷fR†Æ÷u÷&–ærÂFõ÷VæÆ–æ³ÕG'VR¦†–v…÷&–ærÂ†–v…öWbÂ†–v…öÖW6‚Ò'V–ÆEö&VB‡&F—W3ÓãÂ6Æ–Ö#Óã¦†–v…÷7âÒÖ‚‡bæ6òç‚f÷"b–â†–v…öÖW6‚çfW'F–6W2’ÒÖ–â‡bæ6òç‚f÷"b–â†–v…öÖW6‚çfW'F–6W2¦†–v…öWbçFõöÖW6…ö6ÆV"‚¦'’æFFæö&¦V7G2ç&VÖ÷fR††–v…÷&–ærÂFõ÷VæÆ–æ³ÕG'VR¦76W'B'2††–v…÷7âÒÆ÷u÷7â’âRÓBÂ&6Æ–Ö"7G&VæwF‚F–Bæ÷B6†ævR&VBvVöÖWG'’‚Rãfbg2Rãfb’"R†Æ÷u÷7âÂ†–v…÷7â§&–çB‚%dU$”e“¢526Æ–Ö"&W7öç6R"Â‡&÷VæB†Æ÷u÷7âÂB’Â&÷VæB††–v…÷7âÂB’’ ¦'’æ÷2æö&¦V7Bç6VÆV7EöÆÂ†7F–öãÒ$DU4TÄT5B"¦76W'B÷W&F÷"çöÆÂ†'’æ6öçFW‡B’—2fÇ6P¦76W'B'’æ÷2æö&¦V7Bç6öÆFW%ööåö–çFW'6V7F–öâçöÆÂ‚’—2fÇ6P¦7V&Rç6VÆV7E÷6WB…G'VR¦76W'B÷W&F÷"çöÆÂ†'’æ6öçFW‡B’—2fÇ6P¦76W'B'’æ÷2æö&¦V7Bç6öÆFW%ööåö–çFW'6V7F–öâçöÆÂ‚’—2fÇ6P§&–çB‚%dU$”e“¢52öÆÂ&V¦V7G2¦W&òæB6–ævÆR6VÆV7F–öâ"§&–çB‚%dU$”e“¢ÄÂ52" 
+cube.select_set(True)
+sphere.select_set(True)
+bpy.context.view_layer.objects.active = cube
+assert bpy.ops.object.solder_on_intersection(radius=-1, resolution=-1) == {"FINISHED"}
+ring = bpy.context.object
+inputs = ring.modifiers[0].properties.inputs
+radius_id = geometry.socket_identifier(ring.modifiers[0].node_group, geometry.SOCKET_RADIUS)
+resolution_id = geometry.socket_identifier(ring.modifiers[0].node_group, geometry.SOCKET_RESOLUTION)
+assert getattr(inputs, radius_id).value >= 0
+assert getattr(inputs, resolution_id).value >= 0
+print("VERIFY: PASS negative radius and resolution are clamped to nonnegative modifier inputs")
+bpy.data.objects.remove(ring, do_unlink=True)
+cube.select_set(True)
+sphere.select_set(True)
+bpy.context.view_layer.objects.active = cube
+assert bpy.ops.object.solder_on_intersection() == {"FINISHED"}
+ring = bpy.context.object
+assert ring.name == "Solder Intersection"
+assert [m.type for m in ring.modifiers] == ["NODES"]
+
+depsgraph = bpy.context.evaluated_depsgraph_get()
+evaluated = ring.evaluated_get(depsgraph)
+mesh = evaluated.to_mesh()
+xs = [v.co.x for v in mesh.vertices]
+assert len(mesh.vertices) > 0, "solder ring has no geometry"
+assert all(0.90 <= x <= 1.15 for x in xs), "ring geometry is not near the x=1.0 junction plane"
+print("VERIFY: PASS vertices", len(mesh.vertices), "edges", len(mesh.edges), "x", (min(xs), max(xs)), "materials", [m.name if m else None for m in mesh.materials])
+evaluated.to_mesh_clear()
+
+default_ring_x_range = (min(xs), max(xs))
+bpy.data.objects.remove(ring, do_unlink=True)
+cube.select_set(True)
+sphere.select_set(True)
+bpy.context.view_layer.objects.active = cube
+assert bpy.ops.object.solder_on_intersection.poll() is True
+chosen_material = bpy.data.materials.new("Chosen Solder")
+assert bpy.ops.object.solder_on_intersection(radius=0.1, material_name=chosen_material.name) == {"FINISHED"}
+ring = bpy.context.object
+assert ring.name == "Solder Intersection"
+assert [m.type for m in ring.modifiers] == ["NODES"]
+
+radius_id = geometry.socket_identifier(ring.modifiers[0].node_group, geometry.SOCKET_RADIUS)
+material_id = geometry.socket_identifier(ring.modifiers[0].node_group, geometry.SOCKET_MATERIAL)
+inputs = ring.modifiers[0].properties.inputs
+assert abs(getattr(inputs, radius_id).value - 0.1) < 1e-6
+assert getattr(inputs, material_id).value == chosen_material
+
+ring.update_tag()
+depsgraph.update()
+evaluated = ring.evaluated_get(depsgraph)
+mesh = evaluated.to_mesh()
+wide_xs = [v.co.x for v in mesh.vertices]
+assert len(wide_xs) > 0, "solder ring has no geometry"
+assert all(0.85 <= x <= 1.25 for x in wide_xs), "radius change did not widen the tube"
+assert (max(wide_xs) - min(wide_xs)) > (default_ring_x_range[1] - default_ring_x_range[0]), "radius change did not widen the tube"
+print("VERIFY: PASS radius change", (min(wide_xs), max(wide_xs)))
+evaluated.to_mesh_clear()
+
+bpy.data.objects.remove(ring, do_unlink=True)
+cube.select_set(True)
+sphere.select_set(True)
+bpy.context.view_layer.objects.active = cube
+assert bpy.ops.object.solder_on_intersection() == {"FINISHED"}
+ring = bpy.context.object
+fallback_material_id = geometry.socket_identifier(ring.modifiers[0].node_group, geometry.SOCKET_MATERIAL)
+fallback_inputs = ring.modifiers[0].properties.inputs
+assert getattr(fallback_inputs, fallback_material_id).value == solder_material
+print("VERIFY: PASS default Solder material fallback")
+
+bpy.data.objects.remove(ring, do_unlink=True)
+solder_material.name = "Generated Solder"
+existing_solder = bpy.data.materials.new("Existing Solder")
+existing_solder.node_tree.nodes.clear()
+existing_output = existing_solder.node_tree.nodes.new("ShaderNodeOutputMaterial")
+existing_principled = existing_solder.node_tree.nodes.new("ShaderNodeBsdfPrincipled")
+existing_principled.inputs["Metallic"].default_value = 0.125
+existing_principled.inputs["Roughness"].default_value = 0.75
+existing_solder.node_tree.links.new(existing_principled.outputs["BSDF"], existing_output.inputs["Surface"])
+existing_solder.name = "Solder"
+existing_solder_pointer = existing_solder.as_pointer()
+assert bpy.data.materials.get("Solder") is existing_solder
+assert bpy.data.materials.get("Solder") is not solder_material
+cube.select_set(True)
+sphere.select_set(True)
+bpy.context.view_layer.objects.active = cube
+assert bpy.ops.object.solder_on_intersection() == {"FINISHED"}
+ring = bpy.context.object
+material_id = geometry.socket_identifier(ring.modifiers[0].node_group, geometry.SOCKET_MATERIAL)
+inputs = ring.modifiers[0].properties.inputs
+assert getattr(inputs, material_id).value == existing_solder
+assert existing_principled.inputs["Metallic"].default_value == 0.125
+assert existing_principled.inputs["Roughness"].default_value == 0.75
+assert bpy.data.materials.get("Solder").as_pointer() == existing_solder_pointer
+assert bpy.data.materials.get("Generated Solder").as_pointer() != existing_solder_pointer
+print("VERIFY: PASS existing Solder material is preserved")
+
+bpy.data.objects.remove(ring, do_unlink=True)
+bpy.ops.object.select_all(action="DESELECT")
+sphere.location = (20, 0, 0)
+bpy.context.view_layer.update()
+cube.select_set(True)
+sphere.select_set(True)
+bpy.context.view_layer.objects.active = cube
+assert operator.poll(bpy.context) is True
+assert bpy.ops.object.solder_on_intersection.poll() is True
+try:
+    rejection_result = bpy.ops.object.solder_on_intersection()
+except RuntimeError as exc:
+    assert "æ‰€é€‰ç½‘æ ¼æ²¡æœ‰ç›¸äº¤ã€‚" in str(exc)
+else:
+    assert rejection_result == {"CANCELLED"}
+assert bpy.data.objects.get("Solder Intersection") is None
+print("VERIFY: PASS disjoint meshes produce no ring")
+
+sphere.location = (1.5, 0, 0)
+bpy.context.view_layer.update()
+cube.select_set(True)
+sphere.select_set(True)
+bpy.context.view_layer.objects.active = cube
+assert bpy.ops.object.solder_on_intersection(resolution=8) == {"FINISHED"}
+ring = bpy.context.object
+assert ring.name == "Solder Intersection"
+resolution_id = geometry.socket_identifier(ring.modifiers[0].node_group, geometry.SOCKET_RESOLUTION)
+resolution_inputs = ring.modifiers[0].properties.inputs
+assert getattr(resolution_inputs, resolution_id).value == 8
+ring.update_tag()
+depsgraph.update()
+evaluated = ring.evaluated_get(depsgraph)
+mesh = evaluated.to_mesh()
+resolution_xs = [v.co.x for v in mesh.vertices]
+assert len(resolution_xs) > 0, "resolution=8 ring has no geometry"
+assert all(0.85 <= x <= 1.25 for x in resolution_xs), "resolution=8 ring geometry is invalid"
+evaluated.to_mesh_clear()
+print("VERIFY: PASS resolution property sets modifier input and ring geometry")
+
+bpy.data.objects.remove(ring, do_unlink=True)
+bpy.ops.object.select_all(action="DESELECT")
+cube.select_set(True)
+sphere.select_set(True)
+bpy.context.view_layer.objects.active = cube
+assert bpy.ops.object.solder_on_intersection(radius=0.05) == {"FINISHED"}
+ring = bpy.context.object
+assert len([o for o in bpy.data.objects if o.name.startswith("Solder Intersection")]) == 1
+assert ring.get("solder_object_a") == cube.name
+assert ring.get("solder_object_b") == sphere.name
+bpy.ops.object.select_all(action="DESELECT")
+cube.select_set(True)
+sphere.select_set(True)
+bpy.context.view_layer.objects.active = cube
+assert bpy.ops.object.solder_on_intersection(radius=0.2) == {"FINISHED"}
+assert len([o for o in bpy.data.objects if o.name.startswith("Solder Intersection")]) == 1
+assert bpy.context.object == ring
+redo_inputs = ring.modifiers[0].properties.inputs
+redo_radius_id = geometry.socket_identifier(ring.modifiers[0].node_group, geometry.SOCKET_RADIUS)
+assert abs(getattr(redo_inputs, redo_radius_id).value - 0.2) < 1e-6
+ring.update_tag()
+depsgraph.update()
+evaluated = ring.evaluated_get(depsgraph)
+mesh = evaluated.to_mesh()
+redo_xs = [v.co.x for v in mesh.vertices]
+assert len(redo_xs) > 0
+assert all(0.7 - 1e-6 <= x <= 1.4 + 1e-6 for x in redo_xs)
+evaluated.to_mesh_clear()
+print("VERIFY: PASS F9 redo updates the existing modifier instead of creating a ring")
+
+PROFILE_RADIUS = 0.05
+PROFILE_RESOLUTION = 24
+SOLID_GAP = 1e-3
+
+
+def count_open_edges(mesh):
+    edit_mesh = bmesh.new()
+    edit_mesh.from_mesh(mesh)
+    open_edges = sum(1 for edge in edit_mesh.edges if len(edge.link_faces) == 1)
+    crowded_edges = sum(1 for edge in edit_mesh.edges if len(edge.link_faces) > 2)
+    edit_mesh.free()
+    return open_edges, crowded_edges
+
+
+def count_islands(mesh):
+    edit_mesh = bmesh.new()
+    edit_mesh.from_mesh(mesh)
+    edit_mesh.verts.ensure_lookup_table()
+    seen = set()
+    islands = 0
+    for start in edit_mesh.verts:
+        if start.index in seen:
+            continue
+        islands += 1
+        stack = [start]
+        while stack:
+            current = stack.pop()
+            if current.index in seen:
+                continue
+            seen.add(current.index)
+            for edge in current.link_edges:
+                other = edge.other_vert(current)
+                if other.index not in seen:
+                    stack.append(other)
+    edit_mesh.free()
+    return islands
+
+
+def surface_trees(*objects):
+    trees = []
+    for obj in objects:
+        ev = obj.evaluated_get(depsgraph)
+        built = ev.to_mesh()
+        bm = bmesh.new()
+        bm.from_mesh(built)
+        bmesh.ops.transform(bm, matrix=obj.matrix_world, verts=bm.verts)
+        bm.normal_update()
+        trees.append((BVHTree.FromBMesh(bm), ev, bm))
+    return trees
+
+
+def release(trees):
+    for tree, ev, bm in trees:
+        bm.free()
+        ev.to_mesh_clear()
+
+
+def bead_report(cube_obj, sphere_obj, ring_mesh):
+    trees = surface_trees(cube_obj, sphere_obj)
+    try:
+        cube_tree, sphere_tree = trees[0][0], trees[1][0]
+        deepest = 0.0
+        near_a = near_b = 0
+        for vertex in ring_mesh.vertices:
+            co = vertex.co
+            da = cube_tree.find_nearest(co)[3]
+            db = sphere_tree.find_nearest(co)[3]
+            deepest = min(deepest, da, db)
+            if abs(da) < SOLID_GAP:
+                near_a += 1
+            if abs(db) < SOLID_GAP:
+                near_b += 1
+    finally:
+        release(trees)
+    return deepest, near_a, near_b
+
+
+def build_bead(radius=PROFILE_RADIUS, climb=0.5):
+    previous = bpy.data.objects.get("Solder Intersection")
+    if previous is not None:
+        bpy.data.objects.remove(previous, do_unlink=True)
+    bpy.ops.object.select_all(action="DESELECT")
+    cube.select_set(True)
+    sphere.select_set(True)
+    bpy.context.view_layer.objects.active = cube
+    assert (
+        bpy.ops.object.solder_on_intersection(radius=radius, resolution=PROFILE_RESOLUTION, climb=climb)
+        == {"FINISHED"}
+    )
+    ring_object = bpy.context.object
+    ring_object.update_tag()
+    depsgraph.update()
+    evaluated_ring = ring_object.evaluated_get(depsgraph)
+    return ring_object, evaluated_ring, evaluated_ring.to_mesh()
+
+
+scene_variants = []
+for label, sphere_loc, sphere_rot in (
+    ("base", (1.5, 0.0, 0.0), (0.0, 0.0, 0.0)),
+    ("shifted", (1.5, 0.0, 0.9), (0.0, 0.0, 0.0)),
+    ("tilted", (1.5, 0.0, 0.0), (0.0, math.radians(30.0), 0.0)),
+):
+    sphere.location = sphere_loc
+    sphere.rotation_euler = sphere_rot
+    depsgraph.update()
+    ring_obj, ring_ev, ring_mesh = build_bead()
+    assert len(ring_mesh.vertices) > 0, f"{label} produced no geometry"
+    open_edges, crowded_edges = count_open_edges(ring_mesh)
+    assert open_edges == 0, f"{label} lost watertightness: {open_edges} open edges"
+    assert crowded_edges == 0, f"{label} has {crowded_edges} non-manifold edges"
+    islands = count_islands(ring_mesh)
+    assert islands == 1, f"{label} produced {islands} islands"
+    _, near_a, near_b = bead_report(cube, sphere, ring_mesh)
+    assert near_a > 0 and near_b > 0, f"{label} bead does not touch both walls ({near_a}/{near_b})"
+    smooth_count = sum(1 for poly in ring_mesh.polygons if poly.use_smooth)
+    assert smooth_count == len(ring_mesh.polygons), f"{label} voxel bead is not smooth shaded"
+    scene_variants.append((label, len(ring_mesh.vertices), islands, near_a, near_b, smooth_count))
+    ring_ev.to_mesh_clear()
+sphere.location = (1.5, 0.0, 0.0)
+sphere.rotation_euler = (0.0, 0.0, 0.0)
+depsgraph.update()
+print("VERIFY: PASS watertight single smooth voxel bead", scene_variants)
+
+# Zero radius must return an empty result quickly instead of triggering a huge grid.
+bpy.data.objects.remove(bpy.context.object, do_unlink=True)
+cube.select_set(True)
+sphere.select_set(True)
+bpy.context.view_layer.objects.active = cube
+assert bpy.ops.object.solder_on_intersection(radius=0.0) == {"FINISHED"}
+zero_ring = bpy.context.object
+zero_ring.update_tag()
+depsgraph.update()
+zero_ev = zero_ring.evaluated_get(depsgraph)
+zero_mesh = zero_ev.to_mesh()
+assert len(zero_mesh.vertices) == 0, "radius=0 should produce empty geometry"
+zero_ev.to_mesh_clear()
+bpy.data.objects.remove(zero_ring, do_unlink=True)
+print("VERIFY: PASS zero radius returns empty geometry without voxel work")
+
+# A wider radius must widen the bead.
+thin_ring, thin_ev, thin_mesh = build_bead(radius=0.05)
+thin_span = max(v.co.x for v in thin_mesh.vertices) - min(v.co.x for v in thin_mesh.vertices)
+thin_ev.to_mesh_clear()
+bpy.data.objects.remove(thin_ring, do_unlink=True)
+fat_ring, fat_ev, fat_mesh = build_bead(radius=0.10)
+fat_span = max(v.co.x for v in fat_mesh.vertices) - min(v.co.x for v in fat_mesh.vertices)
+fat_ev.to_mesh_clear()
+bpy.data.objects.remove(fat_ring, do_unlink=True)
+assert fat_span > thin_span, "radius 0.10 spread %.4f, radius 0.05 spread %.4f" % (
+    fat_span,
+    thin_span,
+)
+print("VERIFY: PASS radius widens the bead", (round(thin_span, 4), round(fat_span, 4)))
+
+low_ring, low_ev, low_mesh = build_bead(radius=0.10, climb=0.0)
+low_span = max(v.co.x for v in low_mesh.vertices) - min(v.co.x for v in low_mesh.vertices)
+low_ev.to_mesh_clear()
+bpy.data.objects.remove(low_ring, do_unlink=True)
+high_ring, high_ev, high_mesh = build_bead(radius=0.10, climb=1.0)
+high_span = max(v.co.x for v in high_mesh.vertices) - min(v.co.x for v in high_mesh.vertices)
+high_ev.to_mesh_clear()
+bpy.data.objects.remove(high_ring, do_unlink=True)
+assert abs(high_span - low_span) > 1e-4, "climb strength did not change bead geometry (%.6f vs %.6f)" % (low_span, high_span)
+print("VERIFY: PASS climb response", (round(low_span, 4), round(high_span, 4)))
+
+bpy.ops.object.select_all(action="DESELECT")
+assert operator.poll(bpy.context) is False
+assert bpy.ops.object.solder_on_intersection.poll() is False
+cube.select_set(True)
+assert operator.poll(bpy.context) is False
+assert bpy.ops.object.solder_on_intersection.poll() is False
+print("VERIFY: PASS poll rejects zero and single selection")
+print("VERIFY: ALL PASS")

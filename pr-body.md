@@ -1,30 +1,28 @@
 ## Why
 
-用户复核 PR11 后指出五项未完成：子组未真正建立、节点缺用途标签、体素不应走软管、侧栏参数应直接显示、爬锡与预留子组未做。本修订逐项补齐，保持版本 0.9.0 且不合并。
+用户复核 PR11 时指出：爬锡子组连线在 Blender 节点编辑器中显示红色报错三角，且几何节点排列不齐、对齐不佳、标签显示不完整。本修订修复非法连线并按确定性网格规范全部节点图，保持版本 0.9.0 且不合并。
 
 ## What changed
 
-- 六个功能区改为真实嵌套 GeometryNodeGroup 子组，主图以六个子组节点串联；每个节点补中文用途标签。
-- 体素路径改为 CurveToPoints -> PointsToSDFGrid -> GridToMesh -> SetShadeSmooth，不再走 CurveToMesh；软管逻辑保留为独立备用子组，未接入输出。
-- 侧栏用 Scene 属性直接显示半径、截面分段数、爬锡强度、材质；删除算子 invoke 弹窗。
-- 爬锡子组用两壁最近表面法线合成方向，按半径与爬锡强度偏移交界线采样点；不切割物体内部。
-- 剪影与表面形态两个后续功能区改为真实预留子组，带标注并透传几何。
-- 节点组 schema 升至 7，新增爬锡强度 socket；保留半径非正旁通与半径/分段数钳制。
-- 回归测试覆盖真实子组、节点标签、曲线直出体素、备用软管、侧栏直显、爬锡响应、预留子组以及原有几何行为。
+- 根因：子组 控制沿着物体面爬锡 把 group-input 的「几何」(NodeSocketGeometry) 连到两个 SampleNearestSurface 的「Sample Position」(NodeSocketVector)，Blender 判定连线无效。新增「采样点位置（向量）」节点(GeometryNodeInputPosition)，两条 Sample Position 改由 Position 向量驱动；几何仍走 SetPosition.Geometry，爬锡语义不变。
+- 全图诊断：修复前仅爬锡子组有 2 条无效连线；修复后 7 个节点组共 77 条连线全部 is_valid=true。
+- 布局规范化：新增 GRID_STEP=20 的 grid(col,row) 局部坐标、按中英文字宽计算并向上取整的节点宽度、fit_frame 自动撑框；主图与 7 个子组所有节点等距、对齐、标签单行完整显示。
+- 测试强化：verify_addon.py 新增 4 条断言（全组连线有效 / 爬锡采样位置向量来源 / 节点网格吸附 / 标签宽度足够），原有全部断言保留。
+- 版本、schema(7)、材质名 Solder、对象名 Solder Intersection、六区管线与备用软管组均保持不变。
 
 ## Verification
 
-- python scripts/run_regression.py: REGRESSION: ALL PASS in 6.55s
+- python scripts/run_regression.py: REGRESSION: ALL PASS
 - python -m ruff check .: All checks passed!
 - python -m compileall -q addons tests scripts: COMPILE_OK
+- Blender 5.3 端到端：VERIFY: ALL PASS（新增 PASS all links valid / climb sample position vector / node layout grid / full node labels）；爬锡响应 span 0.1983 -> 0.2561；水密单岛、相离拒绝、radius=0 空结果
 - 禁止符号 grep：无匹配
-- Blender 5.3 端到端：六个真实子组、节点全标签、曲线直出体素、软管备用、侧栏直显、爬锡响应（span 0.1984 -> 0.2560）、预留子组、水密单岛、0 非流形边、相离拒绝、radius=0 空结果
+- 全组连线诊断：7 组 77 条连线，0 条无效
 
 ## Notes
 
 - 临时文件按要求放在 D:/dsh-tmp。
-- 本 PR 基于当前体素实现（PR10 头 1188f47），base 为 fix-per-seam-wedge-fit。
-- PR11 不合并。
-- EVIDENCE.md 记录实测与视觉目标；P0-EXEC.yml 记录 12 项验收结果；P1-TARGETS.yml 记录待人工视觉复核项。
+- 本 PR 基于当前体素实现，base 为 fix-per-seam-wedge-fit；PR11 不合并。
+- EVIDENCE.md 记录实测与视觉目标；P0-EXEC.yml 记录验收结果；P1-TARGETS.yml 记录待人工视觉复核项。
 
 [![](https://img.shields.io/badge/powered_by-dsh-4D6BFE?style=flat-square&logo=deepseek&logoColor=white)](https://github.com/deepseek-ai/deepseek-harness)

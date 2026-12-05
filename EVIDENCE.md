@@ -1,47 +1,40 @@
 ---
-name: PR11 revision evidence
+name: PR11 link-fix and layout evidence
 ---
 
 # EVIDENCE (planning)
 
-Goal: make PR11's six functional areas real nested sub-groups with per-node Chinese labels, generate voxels directly from the curve while keeping the soft-tube path as a labeled backup, show parameters inline in the sidebar, implement wall climbing, and create real reserved future sub-groups.
+Goal: fix the red link warnings in the climb sub-group shown in the user's screenshot, and make every geometry-node graph evenly spaced, aligned, and fully labeled. Keep PR11 open/unmerged at version 0.9.0.
 
-Tags: OK = command-confirmable; VISUAL = visual-only; UNKNOWN = probe first.
+Tags: ✅可命令 = command-confirmable; 👁只能看图 = visual-only; 🤷不知道 = must probe first (none remain).
 
 ## Facts
 
-- F1 OK Current branch is refactor/six-area-pipeline; PR11 is OPEN and unmerged with base fix-per-seam-wedge-fit. Source: git status / gh pr view 11.
-- F2 OK geometry.py has six NodeFrames but zero GeometryNodeGroup nodes; frames 4/5/6 are NodeReroute pass-throughs. Source: geometry.py.
-- F3 OK place() creates nodes without setting label; no per-node purpose labels exist. Source: geometry.py.
-- F4 OK Current voxel path is CurvePrimitiveCircle + CurveToMesh + MeshToSDFGrid + GridToMesh. Source: geometry.py.
-- F5 OK Blender 5.3 has GeometryNodePointsToSDFGrid (Points, Radius, Voxel Size) and GeometryNodeCurveToPoints (Curve, Count, Length). Source: Blender 5.3 --python-expr probe.
-- F6 OK Blender 5.3 GeometryNodeGroup instances and nested group interfaces work. Source: Blender probe GROUP_OK.
-- F7 OK GeometryNodeSampleNearestSurface (Mesh, Value, Sample Position) and GeometryNodeSetPosition (Geometry, Position, Offset) exist. Source: Blender probe.
-- F8 OK Node.label is writable. Source: Blender probe PROBE_LABEL True.
-- F9 OK panel.py only calls self.layout.operator(...); operator.py defines invoke() -> invoke_props_dialog(self). Source: panel.py / operator.py.
-- F10 OK Current tests assert frames, sockets and behavior but not sub-groups, labels, panel props or climb. Source: tests/verify_addon.py.
-- F11 OK Regression runner uses Blender 5.3 and honors TEMP/TMP/TMPDIR; temp must stay on D:/dsh-tmp. Source: scripts/run_regression.py and user rule.
-- F12 OK GeometryNodeSetSplineType is undefined in Blender 5.3. Source: prior node probe.
-- F13 OK Current schema_version is 6; changing graph shape requires bump to 7. Source: geometry.py.
+- F1 ✅可命令 Branch is refactor/six-area-pipeline; PR11 is OPEN and unmerged with base fix-per-seam-wedge-fit. Source: git status / gh pr view 11.
+- F2 ✅可命令 Blender 5.3 probe: GeometryNodeSampleNearestSurface inputs are Mesh(Geometry), Value(Float), Group ID(Int), Sample Position(Vector), Sample Group ID(Int). GeometryNodeInputPosition.Position is Vector. Geometry->Sample Position link is_valid=false; Position->Sample Position is_valid=true. Source: D:/dsh-tmp/probe.py Blender run.
+- F3 ✅可命令 Before the fix, a full-graph diagnostic found exactly 2 invalid links, both in 子组 控制沿着物体面爬锡: group-input 几何 (NodeSocketGeometry) -> Sample Position (NodeSocketVector) of sample_a and sample_b. All other 6 groups had zero invalid links. Source: D:/dsh-tmp/diag_links.py.
+- F4 ✅可命令 After the fix, all 7 groups (77 links total: 18+16+5+27+9+1+1) have zero invalid links. Source: same diagnostic re-run.
+- F5 ✅可命令 climb subgroup now has GeometryNodeInputPosition (label 采样点位置（向量）) feeding both Sample Position inputs. Source: geometry.py / tests/verify_addon.py.
+- F6 ✅可命令 Before the layout work, no node had node.width set; positions were ad-hoc (-900, -660, -420, ...) with default widths. Source: geometry.py grep.
+- F7 ✅可命令 Layout is now deterministic: GRID_STEP=20, grid(col,row) -> (60+200*col, 60+160*row) local coordinates, node.width >= NODE_WIDTH_MIN=150 and ceil-snapped so full labels fit, fit_frame() sizes each frame to contain its children. Source: geometry.py.
+- F8 ✅可命令 tests/verify_addon.py now asserts: all links valid; climb Sample Position fed exactly by GeometryNodeInputPosition (NodeSocketVector); every node x/y snapped to GRID_STEP and width >= min; label_width(node.label, cap=False) <= node.width. Source: tests/verify_addon.py.
+- F9 ✅可命令 Full verification passes: VERIFY: ALL PASS, with new markers PASS all links valid / climb sample position vector / node layout grid / full node labels. Climb response span 0.1983 -> 0.2561. Source: Blender 5.3 verify_addon.py run.
+- F10 ✅可命令 Version stays (0,9,0) and schema stays 7; material Solder and object Solder Intersection unchanged; six active subgroups + backup soft-tube group preserved. Source: __init__.py / geometry.py / operator.py.
+- F11 ✅可命令 Temp files must stay on D:/dsh-tmp; regression runner honors TEMP/TMP/TMPDIR. Source: user rule / scripts/run_regression.py.
 
 ## Conventions
 
-- C1 OK Material name Solder and object name Solder Intersection stay unchanged. Source: operator.py.
-- C2 OK User-visible strings Chinese; Python identifiers English. Source: existing code.
-- C3 OK PR body starts with ## Why and uses the official shields.io dsh badge. Source: poteto-mode / dsh-badge skill.
-- C4 OK All temp files go to D:/dsh-tmp. Source: user rule.
-- C5 OK PR11 must not be merged. Source: user rule.
+- C1 ✅可命令 User-visible strings Chinese; Python identifiers English. Source: existing code.
+- C2 ✅可命令 PR body starts with ## Why and uses the official shields.io dsh badge. Source: pr-body.md / dsh-badge skill.
+- C3 ✅可命令 PR11 must not be merged. Source: user rule.
+- C4 ✅可命令 Equal spacing/alignment must be code-deterministic, not manual GUI arrangement. Source: user request item 2.
 
-## Resolved Ambiguities
+## Ambiguities
 
-- A1 OK 子组 means real nested GeometryNodeGroup assets, not just NodeFrames. Source: user said frames/subgroups were not done.
-- A2 OK 体素直接从曲线 means CurveToPoints -> PointsToSDFGrid -> GridToMesh; soft tube stays as a labeled backup sub-group.
-- A3 OK 爬锡 is implemented by offsetting seam curve points along the bisector of the two nearest wall normals by radius * 爬锡强度 before voxelization; no source-object SDF cutting.
-- A4 OK 预留后续子组 are real nested pass-through groups with labeled placeholder nodes.
+- None remaining. The screenshot's red triangles were confirmed by F2/F3 to be Geometry->Vector link type mismatches; layout intent is satisfied by F7 deterministic grid.
 
 ## Edges
 
-- E1 OK radius<=0 must bypass voxel work to avoid the 1e-4 voxel hang.
-- E2 OK disjoint meshes must still be rejected at the operator boundary.
-- E3 VISUAL Final bead appearance, wall contact and node-graph readability need visual review.
-- E4 OK PointsToSDFGrid bead must be watertight single island; raise CurveToPoints Count if needed.
+- E1 ✅可命令 Radius<=0 must bypass voxel work; disjoint meshes rejected; bead watertight single island. Source: verify_addon.py existing assertions, still passing.
+- E2 ✅可命令 Old .blend with cached schema-7 groups would not rebuild; current change does not bump schema, so layout fix applies only to newly built groups. Accepted: PR11 is unmerged and users regenerate groups from the addon; documented as a known limitation if an old cached group is reused. Source: geometry.py get_node_group cache branch.
+- E3 👁只能看图 Final visual confirmation that the node editor shows equal spacing, aligned columns and full labels, and that the red triangles are gone in the GUI, needs human review. Source: screenshot feedback.

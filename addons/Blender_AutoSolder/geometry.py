@@ -24,6 +24,16 @@ VOXEL_SAMPLES = 320
 VOXEL_PER_RADIUS = 4.0
 MIN_VOXEL_SIZE = 1e-4
 
+# Deterministic node-graph layout: every node snaps to this grid so columns
+# and rows line up, and every label gets enough width to render in full.
+GRID_STEP = 20
+LABEL_CJK_WIDTH = 11
+LABEL_ASCII_WIDTH = 7
+LABEL_PADDING = 34
+NODE_WIDTH_MIN = 150
+NODE_WIDTH_MAX = 280
+FRAME_PADDING = 40
+
 FRAME_SEAM = "è·å–ç‰©ä½“äº¤ç•Œçº¿"
 FRAME_CURVE = "æ¸…ç†å¹¶æ”¹ä¸ºå¹³æ»‘æ›²çº¿"
 FRAME_VOXEL = "è½¬æ¢ä¸ºä½“ç´ ï¼ˆé»˜è®¤ä¸ºå¹³æ»‘å…‰å½±ï¼‰"
@@ -79,6 +89,55 @@ def label_node(node, label):
     return node
 
 
+def label_width(label, cap=True):
+    """Pixel width that keeps a Chinese/ASCII label on a single line."""
+    units = sum(LABEL_CJK_WIDTH if "\u4e00" <= ch <= "\u9fff" else LABEL_ASCII_WIDTH for ch in label)
+    width = max(NODE_WIDTH_MIN, units + LABEL_PADDING)
+    return min(width, NODE_WIDTH_MAX) if cap else width
+
+
+def snap(value):
+    return int(round(value / GRID_STEP) * GRID_STEP)
+
+
+def place_node(node, frame, x, y, width=None):
+    """Snap a node to the layout grid, attach it to its frame, size its label."""
+    node.parent = frame
+    node.location = (snap(x), snap(y))
+    wanted = width if width is not None else label_width(node.label)
+    node.width = max(NODE_WIDTH_MIN, int(-(-wanted // GRID_STEP) * GRID_STEP))
+    if hasattr(node, "height"):
+        node.height = snap(node.height)
+    return node
+
+
+def frame_bounds(nodes, frame):
+    """Return (min_x, min_y, max_x, max_y) of a frame's child nodes."""
+    children = [node for node in nodes if node.parent == frame and node.type != "FRAME"]
+    xs = [node.location.x for node in children]
+    ys = [node.location.y for node in children]
+    if not xs:
+        return 0, 0, 0, 0
+    return (
+        min(xs), min(ys),
+        max(node.location.x + node.width for node in children),
+        max(node.location.y + node.height for node in children),
+    )
+
+
+def grid(col, row):
+    """Non-negative local coordinates for a node inside its frame."""
+    return (60 + col * 200, 60 + row * 160)
+
+
+def fit_frame(frame, nodes):
+    """Size a frame to contain all child nodes; keep its placement fixed."""
+    min_x, min_y, max_x, max_y = frame_bounds(nodes, frame)
+    frame.width = snap(max(max_x, 200) + FRAME_PADDING)
+    frame.height = snap(max(max_y, 200) + FRAME_PADDING)
+    return frame
+
+
 def add_label(nodes, label, x, y, parent=None):
     note = nodes.new("NodeFrame")
     note.label = label
@@ -106,11 +165,9 @@ def new_subgroup(name, inputs, outputs, color):
     add_interface(group, inputs, outputs)
     node_in = label_node(group.nodes.new("NodeGroupInput"), "å…¥å£ " + name)
     node_out = label_node(group.nodes.new("NodeGroupOutput"), "å‡ºå£ " + name)
-    node_in.location = (-600, 0)
-    node_out.location = (900, 0)
-    frame = add_frame(group.nodes, name, color, -820, 160, 1800, 900)
-    for node in (node_in, node_out):
-        node.parent = frame
+    frame = add_frame(group.nodes, name, color, -1160, 520, 1800, 1100)
+    place_node(node_in, frame, *grid(0, 0))
+    place_node(node_out, frame, *grid(8, 0))
     return group, node_in, node_out, frame
 
 
@@ -171,12 +228,12 @@ def build_seam_subgroup():
     separate = label_node(nodes.new("GeometryNodeSeparateGeometry"), "ä»ç›¸äº¤ç»“æœä¸­åˆ†ç¦»äº¤ç•Œè¾¹")
     separate.domain = "EDGE"
     for node, x, y in (
-        (info_a, -360, 260), (info_b, -360, -60),
-        (transform_a, -100, 260), (transform_b, -100, -60),
-        (boolean, 160, 100), (separate, 420, 100),
+        (info_a, *grid(0, 0)), (info_b, *grid(0, 2)),
+        (transform_a, *grid(1, 0)), (transform_b, *grid(1, 2)),
+        (boolean, *grid(2, 1)), (separate, *grid(3, 1)),
     ):
-        node.parent = frame
-        node.location = (x, y)
+        place_node(node, frame, x, y)
+    fit_frame(frame, nodes)
     info_a.inputs["As Instance"].default_value = False
     info_b.inputs["As Instance"].default_value = False
     links.new(node_in.outputs[SOCKET_OBJECT_A], info_a.inputs["Object"])
@@ -205,9 +262,9 @@ def build_curve_subgroup():
     to_points = label_node(nodes.new("GeometryNodeCurveToPoints"), "æŠŠæ›²çº¿è½¬æ¢ä¸ºç­‰è·é‡‡æ ·ç‚¹ä¾›ä½“ç´ ä½¿ç”¨")
     resample.inputs["Count"].default_value = SEAM_SAMPLES
     to_points.inputs["Count"].default_value = VOXEL_SAMPLES
-    for node, x, y in ((to_curve, -300, 120), (resample, 0, 120), (to_points, 300, 120)):
-        node.parent = frame
-        node.location = (x, y)
+    for node, x, y in ((to_curve, *grid(0, 1)), (resample, *grid(1, 1)), (to_points, *grid(2, 1))):
+        place_node(node, frame, x, y)
+    fit_frame(frame, nodes)
     links.new(node_in.outputs["è¾¹"], to_curve.inputs["Mesh"])
     links.new(to_curve.outputs["Curve"], resample.inputs["Curve"])
     links.new(resample.outputs["Curve"], node_out.inputs["æ›²çº¿"])
@@ -235,6 +292,7 @@ def build_climb_subgroup():
     normal_b = label_node(nodes.new("GeometryNodeInputNormal"), "å£é¢ B çš„è¡¨é¢æ³•çº¿")
     sample_a = label_node(nodes.new("GeometryNodeSampleNearestSurface"), "åœ¨é‡‡æ ·ç‚¹å¤„å–å£é¢ A æ³•çº¿")
     sample_b = label_node(nodes.new("GeometryNodeSampleNearestSurface"), "åœ¨é‡‡æ ·ç‚¹å¤„å–å£é¢ B æ³•çº¿")
+    sample_position = label_node(nodes.new("GeometryNodeInputPosition"), "é‡‡æ ·ç‚¹ä½ç½®ï¼ˆå‘é‡ï¼‰")
     add_normals = label_node(nodes.new("ShaderNodeVectorMath"), "åˆæˆä¸¤å£æ³•çº¿æ–¹å‘")
     add_normals.operation = "ADD"
     normalize = label_node(nodes.new("ShaderNodeVectorMath"), "å½’ä¸€åŒ–çˆ¬é”¡æ–¹å‘")
@@ -248,7 +306,243 @@ def build_climb_subgroup():
     amount.operation = "MULTIPLY"
     set_pos = label_node(nodes.new("GeometryNodeSetPosition"), "å°†æ›²çº¿ç‚¹æ²¿ä¸¤å£æ–¹å‘åç§»å½¢æˆçˆ¬é”¡")
     positions = (
-        (info_a, -900, 320), (info_b, -900, 40),
-        (transform_a, -660, 320), (transform_b, -660, 40),
-        (normal_a, -900, -260), (normal_b, -660, -260),
-        (sample_a, -420, 280), (sŸm=é¼­zÊ&ŠÛ^vw5³Ò¢Æ–æ·2ææWr†æöFUö–âæ÷WGWG5².xŠÎ™J[Ë®[ªb%ÒÂ†Æbæ–çWG5³Ò¢Æ–æ·2ææWr††Æbæ÷WGWG5³ÒÂÖ÷VçBæ–çWG5³Ò¢Æ–æ·2ææWr†æ÷&ÖÆ—¦Ræ÷WGWG5²%fV7F÷"%ÒÂ66ÆRæ–çWG5³Ò¢Æ–æ·2ææWr†Ö÷VçBæ÷WGWG5³ÒÂ66ÆRæ–çWG5²%66ÆR%Ò¢Æ–æ·2ææWr†æöFUö–âæ÷WGWG5².XzKÙR%ÒÂ6WE÷÷2æ–çWG5²$vVöÖWG'’%Ò¢Æ–æ·2ææWr‡66ÆRæ÷WGWG5²%fV7F÷"%ÒÂ6WE÷÷2æ–çWG5²$öfg6WB%Ò¢Æ–æ·2ææWr‡6WE÷÷2æ÷WGWG5²$vVöÖWG'’%ÒÂæöFUö÷WBæ–çWG5².XzKÙR%Ò¢&WGW&âw&÷W   ¦FVb'V–ÆE÷f÷†VÅ÷7V&w&÷W‚“ ¢–çWG2Ò€¢‚.i».{«ò"Â$æöFU6ö6¶WDvVöÖWG'’"Â.xŠÎ™JYîy¨NKªNyXÎ{«şi».{«ş8""’À¢‚.XØ®[èB"Â$æöFU6ö6¶WDfÆöB"Â.xH®™Jx+XØ®[èNKˆîKÙ>{J[®ZûKéŞhÚî8""’À¢¢÷WGWG2Ò‚‚.XzKÙR"Â$æöFU6ö6¶WDvVöÖWG'’"Â.yKi».{«şx+y»Nhê^yIşh‰y¨N[›>k¹XX[ÛKÙ>{J{ÙjÎ8""’Â¢w&÷WÂæöFUö–âÂæöFUö÷WBÂg&ÖRÒæWu÷7V&w&÷W…5T$u$õUôäÔU5³5ÒÂ–çWG2Â÷WGWG2Âƒã#‚Âã3‚ÂãCB’¢æöFW2ÂÆ–æ·2Òw&÷WææöFW2Âw&÷WæÆ–æ·0¢Fõ÷ö–çG2ÒÆ&VÅöæöFR†æöFW2ææWr‚$vVöÖWG'”æöFT7W'fUFõö–çG2"’Â.K¸îi».{«şy»Nhê^yIşh‰zØ‹yŞx+ûÈÎKˆŞ{¸ş‹ø~‹Úşzê"¢Fõ÷6FbÒÆ&VÅöæöFR†æöFW2ææWr‚$vVöÖWG'”æöFUö–çG5Fõ4Ddw&–B"’Â.h¨®x+y»Nhê^‹ÚÎhÚ.K‹¢4DbKÙ>{J{ÙjÂ"¢FõöÖW6‚ÒÆ&VÅöæöFR†æöFW2ææWr‚$vVöÖWG'”æöFTw&–EFôÖW6‚"’Â.h¨¢4Db{ÙjÎ‹ÚÎK‹®ZéîKÙ>{ÙjÂ"¢6Öö÷F‚ÒÆ&VÅöæöFR†æöFW2ææWr‚$vVöÖWG'”æöFU6WE6†FU6Öö÷F‚"’Â.Šëî{Úî[›>k¹XX[Û"¢f÷†VÂÒÆ&VÅöæöFR†æöFW2ææWr‚%6†FW$æöFTÖF‚"’Â.hÈXØ®[èNŠêzé~KÙ>{J[®Zû‚"¢f÷†VÂæ÷W&F–öâÒ$D•d”DR ¢f÷†VÂæ–çWG5³ÒæFVfVÇE÷fÇVRÒdõ„TÅõU%õ$D•U0¢Ö–æ–×VÒÒÆ&VÅöæöFR†æöFW2ææWr‚%6†FW$æöFTÖF‚"’Â.™™X‹niÈ[şKÙ>{J[®Zû™‹.jÚ.˜XÉb"¢Ö–æ–×VÒæ÷W&F–öâÒ$Ô„”ÕTÒ ¢Ö–æ–×VÒæ–çWG5³ÒæFVfVÇE÷fÇVRÒÔ”åõdõ„TÅõ4•¤P¢f÷"æöFRÂ‚Â’–â€¢‡Fõ÷ö–çG2ÂÓ3cÂ#’Â‡Fõ÷6FbÂÓƒÂ#’Â‡FõöÖW6‚Â#Â#’À¢‡6Öö÷F‚ÂCƒÂ#’Â‡f÷†VÂÂÓ3cÂÓ#’Â†Ö–æ–×VÒÂÓƒÂÓ#’À¢“ ¢æöFRç&VçBÒg&ÖP¢æöFRæÆö6F–öâÒ‡‚Â’¢Fõ÷ö–çG2æ–çWG5²$6÷VçB%ÒæFVfVÇE÷fÇVRÒdõ„TÅõ4ÕÄU0¢FõöÖW6‚æ–çWG5²%F‡&W6†öÆB%ÒæFVfVÇE÷fÇVRÒã ¢FõöÖW6‚æ–çWG5²$FF—f—G’%ÒæFVfVÇE÷fÇVRÒã ¢6Öö÷F‚æ–çWG5²%6†FR6Öö÷F‚%ÒæFVfVÇE÷fÇVRÒG'VP¢Æ–æ·2ææWr†æöFUö–âæ÷WGWG5².i».{«ò%ÒÂFõ÷ö–çG2æ–çWG5²$7W'fR%Ò¢Æ–æ·2ææWr‡Fõ÷ö–çG2æ÷WGWG5²%ö–çG2%ÒÂFõ÷6Fbæ–çWG5²%ö–çG2%Ò¢Æ–æ·2ææWr†æöFUö–âæ÷WGWG5².XØ®[èB%ÒÂFõ÷6Fbæ–çWG5²%&F—W2%Ò¢Æ–æ·2ææWr†æöFUö–âæ÷WGWG5².XØ®[èB%ÒÂf÷†VÂæ–çWG5³Ò¢Æ–æ·2ææWr‡f÷†VÂæ÷WGWG5³ÒÂÖ–æ–×VÒæ–çWG5³Ò¢Æ–æ·2ææWr†Ö–æ–×VÒæ÷WGWG5³ÒÂFõ÷6Fbæ–çWG5²%f÷†VÂ6—¦R%Ò¢Æ–æ·2ææWr‡Fõ÷6Fbæ÷WGWG5²%4Dbw&–B%ÒÂFõöÖW6‚æ–çWG5²$w&–B%Ò¢Æ–æ·2ææWr‡FõöÖW6‚æ÷WGWG5²$ÖW6‚%ÒÂ6Öö÷F‚æ–çWG5²$ÖW6‚%Ò¢Æ–æ·2ææWr‡6Öö÷F‚æ÷WGWG5²$ÖW6‚%ÒÂæöFUö÷WBæ–çWG5².XzKÙR%Ò¢&WGW&âw&÷W   ¦FVb'V–ÆEö&6·W÷7V&w&÷W‚“ ¢–çWG2Ò€¢‚.XzKÙR"Â$æöFU6ö6¶WDvVöÖWG'’"Â.ZH~yJi».{«ş8""’À¢‚.XØ®[èB"Â$æöFU6ö6¶WDfÆöB"Â.‹ÚşzêhŠ®™Ú.XØ®[èN8""’À¢‚.hŠ®™Ú.Xˆnjë^i["Â$æöFU6ö6¶WD–çB"Â.‹ÚşzêhŠ®™Ú.Xˆnjë^i[8""’À¢¢÷WGWG2Ò‚‚.XzKÙR"Â$æöFU6ö6¶WDvVöÖWG'’"Â.‹ÚşzêKÙ>{J{¹>iéÎûÈÎK¸^ZH~yJ8""’Â¢w&÷WÂæöFUö–âÂæöFUö÷WBÂg&ÖRÒæWu÷7V&w&÷W„$4µUõ5T$u$õUôäÔRÂ–çWG2Â÷WGWG2Âƒã3‚Âã3ÂãCb’¢æöFW2ÂÆ–æ·2Òw&÷WææöFW2Âw&÷WæÆ–æ·0¢6—&6ÆRÒÆ&VÅöæöFR†æöFW2ææWr‚$vVöÖWG'”æöFT7W'fU&–Ö—F—fT6—&6ÆR"’Â.yIşh‰ZH~yJ‹ÚşzêhŠ®™Ú.YÈb"¢7vVWÒÆ&VÅöæöFR†æöFW2ææWr‚$vVöÖWG'”æöFT7W'fUFôÖW6‚"’Â.k+şi».{«şhš¾hê‹Úşzê"¢w&–BÒÆ&VÅöæöFR†æöFW2ææWr‚$vVöÖWG'”æöFTÖW6…Fõ4Ddw&–B"’Â.h¨®‹Úşzê‹ÚÎK‹¢4Db{ÙjÂ"¢ÖW6‚ÒÆ&VÅöæöFR†æöFW2ææWr‚$vVöÖWG'”æöFTw&–EFôÖW6‚"’Â.h¨¢4Db{ÙjÎ‹ÚÎY¹î{ÙjÂ"¢f÷†VÂÒÆ&VÅöæöFR†æöFW2ææWr‚%6†FW$æöFTÖF‚"’Â.Šêzé~ZH~yJ‹ÚşzêKÙ>{J[®Zû‚"¢f÷†VÂæ÷W&F–öâÒ$D•d”DR ¢f÷†VÂæ–çWG5³ÒæFVfVÇE÷fÇVRÒdõ„TÅõU%õ$D•U0¢Ö–æ–×VÒÒÆ&VÅöæöFR†æöFW2ææWr‚%6†FW$æöFTÖF‚"’Â.™™X‹nZH~yJiÈ[şKÙ>{J[®Zû‚"¢Ö–æ–×VÒæ÷W&F–öâÒ$Ô„”ÕTÒ ¢Ö–æ–×VÒæ–çWG5³ÒæFVfVÇE÷fÇVRÒÔ”åõdõ„TÅõ4•¤P¢f÷"æöFRÂ‚Â’–â€¢†6—&6ÆRÂÓC#Â3#’Â‡7vVWÂÓCÂ#’Â†w&–BÂCÂ#’À¢†ÖW6‚ÂC#Â#’Â‡f÷†VÂÂÓC#ÂÓ#’Â†Ö–æ–×VÒÂÓCÂÓ#’À¢“ ¢æöFRç&VçBÒg&ÖP¢æöFRæÆö6F–öâÒ‡‚Â’¢Æ–æ·2ææWr†æöFUö–âæ÷WGWG5².hŠ®™Ú.Xˆnjë^i[%ÒÂ6—&6ÆRæ–çWG5²%&W6öÇWF–öâ%Ò¢Æ–æ·2ææWr†æöFUö–âæ÷WGWG5².XØ®[èB%ÒÂ6—&6ÆRæ–çWG5²%&F—W2%Ò¢Æ–æ·2ææWr†æöFUö–âæ÷WGWG5².XzKÙR%ÒÂ7vVWæ–çWG5²$7W'fR%Ò¢Æ–æ·2ææWr†6—&6ÆRæ÷WGWG5³ÒÂ7vVWæ–çWG5²%&öf–ÆR7W'fR%Ò¢Æ–æ·2ææWr‡7vVWæ÷WGWG5²$ÖW6‚%ÒÂw&–Bæ–çWG5²$ÖW6‚%Ò¢Æ–æ·2ææWr†æöFUö–âæ÷WGWG5².XØ®[èB%ÒÂf÷†VÂæ–çWG5³Ò¢Æ–æ·2ææWr‡f÷†VÂæ÷WGWG5³ÒÂÖ–æ–×VÒæ–çWG5³Ò¢Æ–æ·2ææWr†Ö–æ–×VÒæ÷WGWG5³ÒÂw&–Bæ–çWG5²%f÷†VÂ6—¦R%Ò¢Æ–æ·2ææWr†w&–Bæ÷WGWG5³ÒÂÖW6‚æ–çWG5²$w&–B%Ò¢Æ–æ·2ææWr†ÖW6‚æ÷WGWG5²$ÖW6‚%ÒÂæöFUö÷WBæ–çWG5².XzKÙR%Ò¢&WGW&âw&÷W   ¦FVb'V–ÆE÷77F‡&÷Vv…÷7V&w&÷W†–æFW‚“ ¢Æ&VÂÒ5T$u$õUôäÔU5¶–æFW…Ğ¢–çWG2Ò‚‚.XzKÙR"Â$æöFU6ö6¶WDvVöÖWG'’"Â.Kˆ®k‹xH®™JXzKÙ^8""’Â¢÷WGWG2Ò‚‚.XzKÙR"Â$æöFU6ö6¶WDvVöÖWG'’"Â.˜şKÊ{¹Kˆ¾k‹y¨NxH®™JXzKÙ^8""’Â¢w&÷WÂæöFUö–âÂæöFUö÷WBÂg&ÖRÒæWu÷7V&w&÷W†Æ&VÂÂ–çWG2Â÷WGWG2Âƒã3Âã3Âã3’¢æ÷FRÒFEöÆ&VÂ†w&÷WææöFW2Â.š(NyYˆ¨.x+ûÉ®Yî{ºŞYÊjÚN[ÈXù"²Æ&VÂÂÓ#ÂÓ#Âg&ÖR¢æ÷FRçv–GF‚Ò3# ¢æ÷FRæ†V–v‡BÒƒ ¢Æ–æ·2Òw&÷WæÆ–æ·0¢Æ–æ·2ææWr†æöFUö–âæ÷WGWG5².XzKÙR%ÒÂæöFUö÷WBæ–çWG5².XzKÙR%Ò¢&WGW&âw&÷W   ¦FVbvWEöæöFUöw&÷W‚“ ¢w&÷WÒ'’æFFææöFUöw&÷W2ævWB„u$õUôäÔR¢–bw&÷W—2æ÷BæöæRæBw&÷WævWB‚'66†VÖ÷fW'6–öâ"’ÓÒ44„TÔõdU%4”ôâæBÆÂ€¢'’æFFææöFUöw&÷W2ævWB†æÖR’—2æ÷BæöæRf÷"æÖR–â5T$u$õUôäÔU0¢“ ¢&WGW&âw&÷W ¢&VÖ÷fUööÆEöw&÷W2‚ ¢6VÕöw&÷WÒ'V–ÆE÷6VÕ÷7V&w&÷W‚¢7W'fUöw&÷WÒ'V–ÆEö7W'fU÷7V&w&÷W‚¢6Æ–Ö%öw&÷WÒ'V–ÆEö6Æ–Ö%÷7V&w&÷W‚¢f÷†VÅöw&÷WÒ'V–ÆE÷f÷†VÅ÷7V&w&÷W‚¢6–Æ†÷VWGFUöw&÷WÒ'V–ÆE÷77F‡&÷Vv…÷7V&w&÷WƒB¢7W&f6Uöw&÷WÒ'V–ÆE÷77F‡&÷Vv…÷7V&w&÷WƒR¢'V–ÆEö&6·W÷7V&w&÷W‚¢7V&w&÷W2Ò€¢6VÕöw&÷WÂ7W'fUöw&÷WÂ6Æ–Ö%öw&÷WÂf÷†VÅöw&÷WÀ¢6–Æ†÷VWGFUöw&÷WÂ7W&f6Uöw&÷WÀ¢ ¢w&÷WÒ'’æFFææöFUöw&÷W2ææWr„u$õUôäÔRÂ$vVöÖWG'”æöFUG&VR"¢w&÷W²'66†VÖ÷fW'6–öâ%ÒÒ44„TÔõdU%4”ôà¢6ö6¶WEöÒw&÷Wæ–çFW&f6RææWu÷6ö6¶WB†æÖSÕ4ô4´UEôô$¤T5EôÂ–åö÷WCÒ$”åUB"Â6ö6¶WE÷G—SÒ$æöFU6ö6¶WDö&¦V7B"¢6ö6¶WEö"Òw&÷Wæ–çFW&f6RææWu÷6ö6¶WB†æÖSÕ4ô4´UEôô$¤T5Eô"Â–åö÷WCÒ$”åUB"Â6ö6¶WE÷G—SÒ$æöFU6ö6¶WDö&¦V7B"¢&F—W5÷6ö6¶WBÒw&÷Wæ–çFW&f6RææWu÷6ö6¶WB†æÖSÕ4ô4´UEõ$D•U2Â–åö÷WCÒ$”åUB"Â6ö6¶WE÷G—SÒ$æöFU6ö6¶WDfÆöB"¢&W6öÇWF–öå÷6ö6¶WBÒw&÷Wæ–çFW&f6RææWu÷6ö6¶WB†æÖSÕ4ô4´UEõ$U4ôÅUD”ôâÂ–åö÷WCÒ$”åUB"Â6ö6¶WE÷G—SÒ$æöFU6ö6¶WD–çB"¢6Æ–Ö%÷6ö6¶WBÒw&÷Wæ–çFW&f6RææWu÷6ö6¶WB†æÖSÕ4ô4´UEô4Ä”Ô"Â–åö÷WCÒ$”åUB"Â6ö6¶WE÷G—SÒ$æöFU6ö6¶WDfÆöB"¢ÖFW&–Å÷6ö6¶WBÒw&÷Wæ–çFW&f6RææWu÷6ö6¶WB†æÖSÕ4ô4´UEôÔDU$”ÂÂ–åö÷WCÒ$”åUB"Â6ö6¶WE÷G—SÒ$æöFU6ö6¶WDÖFW&–Â"¢vVöÖWG'•÷6ö6¶WBÒw&÷Wæ–çFW&f6RææWu÷6ö6¶WB†æÖSÒ.XzKÙR"Â–åö÷WCÒ$õUEUB"Â6ö6¶WE÷G—SÒ$æöFU6ö6¶WDvVöÖWG'’"¢6ö6¶WEöæFW67&—F–öâÒ.Xø.KˆîŠêzé~y¨NKŠNKŠ®™zŞY{ÙjÎKŠŞy¨NzÊÎKˆKŠ®8" ¢6ö6¶WEö"æFW67&—F–öâÒ.Xø.KˆîŠêzé~y¨NKŠNKŠ®™zŞY{ÙjÎKŠŞy¨NzÊÎK¨ÎKŠ®8" ¢&F—W5÷6ö6¶WBæFW67&—F–öâÒ.xH®™JXØ®[èNûÈÎYÎi{nXk>Zé®KÙ>{J[®ZûKˆîxŠÎ™JŠhny¹nˆÈ>Y»N8" ¢&W6öÇWF–öå÷6ö6¶WBæFW67&—F–öâÒ.hŠ®™Ú.Xˆnjë^i[ûÈÎZH~yJ‹ÚşzêKÛşyJûÉ¾[Ù>X˜Şi».{«şy»NX{®KÙ>{J‹zş[èNKˆŞkh‹KŠú^XÎ8" ¢6Æ–Ö%÷6ö6¶WBæFW67&—F–öâÒ.k+şKŠNZ8k9^{«şy¨NxŠÎ™J[Ë®[ªnûÈÃX‹8" ¢ÖFW&–Å÷6ö6¶WBæFW67&—F–öâÒ.xH®™JxêşKÛşyJy¨NiÙ‹J8" ¢vVöÖWG'•÷6ö6¶WBæFW67&—F–öâÒ.yIşh‰y¨NxH®™Jxêş{ÙjÎ8" ¢6ö6¶WEöæ†–FUö–åöÖöF–f–W"ÒG'VP¢6ö6¶WEö"æ†–FUö–åöÖöF–f–W"ÒG'VP¢&F—W5÷6ö6¶WBæÖ–å÷fÇVRÒã ¢&F—W5÷6ö6¶WBæFVfVÇE÷fÇVRÒDTdTÅEõ$D•U0¢&W6öÇWF–öå÷6ö6¶WBæÖ–å÷fÇVRÒ ¢&W6öÇWF–öå÷6ö6¶WBæFVfVÇE÷fÇVRÒDTdTÅEõ$U4ôÅUD”ôà¢6Æ–Ö%÷6ö6¶WBæÖ–å÷fÇVRÒã ¢6Æ–Ö%÷6ö6¶WBæÖ…÷fÇVRÒã ¢6Æ–Ö%÷6ö6¶WBæFVfVÇE÷fÇVRÒDTdTÅEô4Ä”Ô  ¢æöFW2ÂÆ–æ·2Òw&÷WææöFW2Âw&÷WæÆ–æ·0¢g&ÖW2ÒµĞ¢f÷"–æFW‚ÂÆ&VÂ–âVçVÖW&FR„e$ÔUôÄ$TÅ2“ ¢g&ÖW2æVæB†FEög&ÖR†æöFW2ÂÆ&VÂÂƒãC"Âã3BÂã#‚’ÂÓƒ²–æFW‚¢3ƒÂSÂ3CÂSc’¢w&÷Wö–çWBÒÆ&VÅöæöFR†æöFW2ææWr‚$æöFTw&÷W–çWB"’Â.‹é>XZ^ûÉ®KŠNKŠ®xšKÙ>8XØ®[èN8Xˆnjë^i[8xŠÎ™J[Ë®[ªn8iÙ‹J‚"¢w&÷Wö–çWBç&VçBÒg&ÖW5³Ğ¢w&÷Wö–çWBæÆö6F–öâÒƒ3Â#¢w&÷Wö÷WGWBÒÆ&VÅöæöFR†æöFW2ææWr‚$æöFTw&÷W÷WGWB"’Â.‹é>X{®ûÉ®xH®™JXzKÙR"¢w&÷Wö÷WGWBç&VçBÒg&ÖW5³UĞ¢w&÷Wö÷WGWBæÆö6F–öâÒƒ##ÂÓ#c ¢FVbÖF…öæöFR†g&ÖRÂ÷W&F–öâÂ¦÷W&æG2ÂÆ&VÃÒ""“ ¢æöFRÒÆ&VÅöæöFR†æöFW2ææWr‚%6†FW$æöFTÖF‚"’ÂÆ&VÂ÷"‚.i[ZÚb"²÷W&F–öâ’¢æöFRæ÷W&F–öâÒ÷W&F–öà¢æöFRç&VçBÒg&ÖP¢æöFRæÆö6F–öâÒƒ3ÂÓ#c¢f÷"–æFWƒ"Â÷W&æB–âVçVÖW&FR†÷W&æG2“ ¢–b—6–ç7Fæ6R†÷W&æBÂ†–çBÂfÆöB’“ ¢æöFRæ–çWG5¶–æFWƒ%ÒæFVfVÇE÷fÇVRÒ÷W&æ@¢VÇ6S ¢Æ–æ·2ææWr†÷W&æBÂæöFRæ–çWG5¶–æFWƒ%Ò¢&WGW&âæöFRæ÷WGWG5³Ğ ¢–ç7Fæ6W2ÒµĞ¢f÷"–æFW‚Â‡7V&w&÷WÂg&ÖR’–âVçVÖW&FR‡¦—‡7V&w&÷W2Âg&ÖW2’“ ¢æöFRÒÆ&VÅöæöFR†æöFW2ææWr‚$vVöÖWG'”æöFTw&÷W"’Â.‹>yJ‚"²7V&w&÷WææÖR¢æöFRææöFU÷G&VRÒ7V&w&÷W ¢æöFRç&VçBÒg&ÖP¢æöFRæÆö6F–öâÒƒ3Â#¢–ç7Fæ6W2æVæB†æöFR ¢Æ–æ·2ææWr†w&÷Wö–çWBæ÷WGWG5µ4ô4´UEôô$¤T5EôÒÂ–ç7Fæ6W5³Òæ–çWG5µ4ô4´UEôô$¤T5EôÒ¢Æ–æ·2ææWr†w&÷Wö–çWBæ÷WGWG5µ4ô4´UEôô$¤T5Eô%ÒÂ–ç7Fæ6W5³Òæ–çWG5µ4ô4´UEôô$¤T5Eô%Ò¢Æ–æ·2ææWr†–ç7Fæ6W5³Òæ÷WGWG5².‹ë’%ÒÂ–ç7Fæ6W5³Òæ–çWG5².‹ë’%Ò¢Æ–æ·2ææWr†–ç7Fæ6W5³Òæ÷WGWG5².i».{«ò%ÒÂ–ç7Fæ6W5³%Òæ–çWG5².XzKÙR%Ò¢Æ–æ·2ææWr†w&÷Wö–çWBæ÷WGWG5µ4ô4´UEôô$¤T5EôÒÂ–ç7Fæ6W5³%Òæ–çWG5².xšKÙ2%Ò¢Æ–æ·2ææWr†w&÷Wö–çWBæ÷WGWG5µ4ô4´UEôô$¤T5Eô%ÒÂ–ç7Fæ6W5³%Òæ–çWG5².xšKÙ2"%Ò¢Æ–æ·2ææWr†w&÷Wö–çWBæ÷WGWG5µ4ô4´UEõ$D•U5ÒÂ–ç7Fæ6W5³%Òæ–çWG5².XØ®[èB%Ò¢Æ–æ·2ææWr†w&÷Wö–çWBæ÷WGWG5µ4ô4´UEô4Ä”Ô%ÒÂ–ç7Fæ6W5³%Òæ–çWG5².xŠÎ™J[Ë®[ªb%Ò¢Æ–æ·2ææWr†–ç7Fæ6W5³%Òæ÷WGWG5².XzKÙR%ÒÂ–ç7Fæ6W5³5Òæ–çWG5².i».{«ò%Ò¢Æ–æ·2ææWr†w&÷Wö–çWBæ÷WGWG5µ4ô4´UEõ$D•U5ÒÂ–ç7Fæ6W5³5Òæ–çWG5².XØ®[èB%Ò¢Æ–æ·2ææWr†–ç7Fæ6W5³5Òæ÷WGWG5².XzKÙR%ÒÂ–ç7Fæ6W5³EÒæ–çWG5².XzKÙR%Ò¢Æ–æ·2ææWr†–ç7Fæ6W5³EÒæ÷WGWG5².XzKÙR%ÒÂ–ç7Fæ6W5³UÒæ–çWG5².XzKÙR%Ò ¢6WEöÖFW&–ÂÒÆ&VÅöæöFR†æöFW2ææWr‚$vVöÖWG'”æöFU6WDÖFW&–Â"’Â.Šëî{ÚîxH®™JiÙ‹J‚"¢6WEöÖFW&–Âç&VçBÒg&ÖW5³UĞ¢6WEöÖFW&–ÂæÆö6F–öâÒƒ3ÂÓc¢Æ–æ·2ææWr†–ç7Fæ6W5³UÒæ÷WGWG5².XzKÙR%ÒÂ6WEöÖFW&–Âæ–çWG5²$vVöÖWG'’%Ò¢Æ–æ·2ææWr†w&÷Wö–çWBæ÷WGWG5µ4ô4´UEôÔDU$”ÅÒÂ6WEöÖFW&–Âæ–çWG5²$ÖFW&–Â%Ò ¢&F—W5öæöç÷6—F—fRÒÖF…öæöFR€¢g&ÖW5³UÒÂ$ÄU55õD„â"Âw&÷Wö–çWBæ÷WGWG5µ4ô4´UEõ$D•U5ÒÂRÓ’À¢Æ&VÃÒ.XØ®[èN™ÙîjÚ>i{n‹é>X{®z›®XzKÙR"À¢¢V×G•÷GV&RÒÆ&VÅöæöFR†æöFW2ææWr‚$vVöÖWG'”æöFU7v—F6‚"’Â.XØ®[èN™ÙîjÚ>i{nix˜	®KÙ>{JŠêzér"¢V×G•÷GV&Ræ–çWE÷G—RÒ$tTôÔUE%’ ¢V×G•÷GV&Rç&VçBÒg&ÖW5³UĞ¢V×G•÷GV&RæÆö6F–öâÒƒ3ÂÓ#¢Æ–æ·2ææWr‡&F—W5öæöç÷6—F—fRÂV×G•÷GV&Ræ–çWG5²%7v—F6‚%Ò¢Æ–æ·2ææWr‡6WEöÖFW&–Âæ÷WGWG5²$vVöÖWG'’%ÒÂV×G•÷GV&Ræ–çWG5²$fÇ6R%Ò¢Æ–æ·2ææWr†V×G•÷GV&Ræ÷WGWG5²$÷WGWB%ÒÂw&÷Wö÷WGWBæ–çWG5².XzKÙR%Ò¢&WGW&âw&÷W  
+        (info_a, *grid(0, 0)), (info_b, *grid(0, 2)),
+        (transform_a, *grid(1, 0)), (transform_b, *grid(1, 2)),
+        (normal_a, *grid(0, 4)), (normal_b, *grid(1, 4)),
+        (sample_position, *grid(2, 4)),
+        (sample_a, *grid(3, 0)), (sample_b, *grid(3, 2)),
+        (add_normals, *grid(4, 1)), (normalize, *grid(5, 1)),
+        (half, *grid(4, 3)), (amount, *grid(5, 3)),
+        (scale, *grid(6, 1)), (set_pos, *grid(7, 1)),
+    )
+    for node, x, y in positions:
+        place_node(node, frame, x, y)
+    fit_frame(frame, nodes)
+    info_a.inputs["As Instance"].default_value = False
+    info_b.inputs["As Instance"].default_value = False
+    links.new(node_in.outputs["ç‰©ä½“ A"], info_a.inputs["Object"])
+    links.new(node_in.outputs["ç‰©ä½“ B"], info_b.inputs["Object"])
+    for info, transform in ((info_a, transform_a), (info_b, transform_b)):
+        links.new(info.outputs["Geometry"], transform.inputs["Geometry"])
+        links.new(info.outputs["Location"], transform.inputs["Translation"])
+        links.new(info.outputs["Rotation"], transform.inputs["Rotation"])
+        links.new(info.outputs["Scale"], transform.inputs["Scale"])
+    links.new(transform_a.outputs["Geometry"], sample_a.inputs["Mesh"])
+    links.new(transform_b.outputs["Geometry"], sample_b.inputs["Mesh"])
+    links.new(normal_a.outputs["Normal"], sample_a.inputs["Value"])
+    links.new(normal_b.outputs["Normal"], sample_b.inputs["Value"])
+    links.new(sample_position.outputs["Position"], sample_a.inputs["Sample Position"])
+    links.new(sample_position.outputs["Position"], sample_b.inputs["Sample Position"])
+    links.new(sample_a.outputs["Value"], add_normals.inputs[0])
+    links.new(sample_b.outputs["Value"], add_normals.inputs[1])
+    links.new(add_normals.outputs["Vector"], normalize.inputs["Vector"])
+    links.new(node_in.outputs["åŠå¾„"], amount.inputs[0])
+    links.new(node_in.outputs["çˆ¬é”¡å¼ºåº¦"], half.inputs[0])
+    links.new(half.outputs[0], amount.inputs[1])
+    links.new(normalize.outputs["Vector"], scale.inputs[0])
+    links.new(amount.outputs[0], scale.inputs["Scale"])
+    links.new(node_in.outputs["å‡ ä½•"], set_pos.inputs["Geometry"])
+    links.new(scale.outputs["Vector"], set_pos.inputs["Offset"])
+    links.new(set_pos.outputs["Geometry"], node_out.inputs["å‡ ä½•"])
+    return group
+
+
+def build_voxel_subgroup():
+    inputs = (
+        ("æ›²çº¿", "NodeSocketGeometry", "çˆ¬é”¡åçš„äº¤ç•Œçº¿æ›²çº¿ã€‚"),
+        ("åŠå¾„", "NodeSocketFloat", "ç„Šé”¡ç‚¹åŠå¾„ä¸ä½“ç´ å°ºå¯¸ä¾æ®ã€‚"),
+    )
+    outputs = (("å‡ ä½•", "NodeSocketGeometry", "ç”±æ›²çº¿ç‚¹ç›´æ¥ç”Ÿæˆçš„å¹³æ»‘å…‰å½±ä½“ç´ ç½‘æ ¼ã€‚"),)
+    group, node_in, node_out, frame = new_subgroup(SUBGROUP_NAMES[3], inputs, outputs, (0.28, 0.38, 0.44))
+    nodes, links = group.nodes, group.links
+    to_points = label_node(nodes.new("GeometryNodeCurveToPoints"), "ä»æ›²çº¿ç›´æ¥ç”Ÿæˆç­‰è·ç‚¹ï¼Œä¸ç»è¿‡è½¯ç®¡")
+    to_sdf = label_node(nodes.new("GeometryNodePointsToSDFGrid"), "æŠŠç‚¹ç›´æ¥è½¬æ¢ä¸º SDF ä½“ç´ ç½‘æ ¼")
+    to_mesh = label_node(nodes.new("GeometryNodeGridToMesh"), "æŠŠ SDF ç½‘æ ¼è½¬ä¸ºå®ä½“ç½‘æ ¼")
+    smooth = label_node(nodes.new("GeometryNodeSetShadeSmooth"), "è®¾ç½®å¹³æ»‘å…‰å½±")
+    voxel = label_node(nodes.new("ShaderNodeMath"), "æŒ‰åŠå¾„è®¡ç®—ä½“ç´ å°ºå¯¸")
+    voxel.operation = "DIVIDE"
+    voxel.inputs[1].default_value = VOXEL_PER_RADIUS
+    minimum = label_node(nodes.new("ShaderNodeMath"), "é™åˆ¶æœ€å°ä½“ç´ å°ºå¯¸é˜²æ­¢é€€åŒ–")
+    minimum.operation = "MAXIMUM"
+    minimum.inputs[1].default_value = MIN_VOXEL_SIZE
+    for node, x, y in (
+        (to_points, *grid(0, 1)), (to_sdf, *grid(1, 1)), (to_mesh, *grid(2, 1)),
+        (smooth, *grid(3, 1)), (voxel, *grid(0, 3)), (minimum, *grid(1, 3)),
+    ):
+        place_node(node, frame, x, y)
+    fit_frame(frame, nodes)
+    to_points.inputs["Count"].default_value = VOXEL_SAMPLES
+    to_mesh.inputs["Threshold"].default_value = 0.0
+    to_mesh.inputs["Adaptivity"].default_value = 0.0
+    smooth.inputs["Shade Smooth"].default_value = True
+    links.new(node_in.outputs["æ›²çº¿"], to_points.inputs["Curve"])
+    links.new(to_points.outputs["Points"], to_sdf.inputs["Points"])
+    links.new(node_in.outputs["åŠå¾„"], to_sdf.inputs["Radius"])
+    links.new(node_in.outputs["åŠå¾„"], voxel.inputs[0])
+    links.new(voxel.outputs[0], minimum.inputs[0])
+    links.new(minimum.outputs[0], to_sdf.inputs["Voxel Size"])
+    links.new(to_sdf.outputs["SDF Grid"], to_mesh.inputs["Grid"])
+    links.new(to_mesh.outputs["Mesh"], smooth.inputs["Mesh"])
+    links.new(smooth.outputs["Mesh"], node_out.inputs["å‡ ä½•"])
+    return group
+
+
+def build_backup_subgroup():
+    inputs = (
+        ("å‡ ä½•", "NodeSocketGeometry", "å¤‡ç”¨æ›²çº¿ã€‚"),
+        ("åŠå¾„", "NodeSocketFloat", "è½¯ç®¡æˆªé¢åŠå¾„ã€‚"),
+        ("æˆªé¢åˆ†æ®µæ•°", "NodeSocketInt", "è½¯ç®¡æˆªé¢åˆ†æ®µæ•°ã€‚"),
+    )
+    outputs = (("å‡ ä½•", "NodeSocketGeometry", "è½¯ç®¡ä½“ç´ ç»“æœï¼Œä»…å¤‡ç”¨ã€‚"),)
+    group, node_in, node_out, frame = new_subgroup(BACKUP_SUBGROUP_NAME, inputs, outputs, (0.38, 0.30, 0.46))
+    nodes, links = group.nodes, group.links
+    circle = label_node(nodes.new("GeometryNodeCurvePrimitiveCircle"), "ç”Ÿæˆå¤‡ç”¨è½¯ç®¡æˆªé¢åœ†")
+    sweep = label_node(nodes.new("GeometryNodeCurveToMesh"), "æ²¿æ›²çº¿æ‰«æ è½¯ç®¡")
+    to_grid = label_node(nodes.new("GeometryNodeMeshToSDFGrid"), "æŠŠè½¯ç®¡è½¬ä¸º SDF ç½‘æ ¼")
+    mesh = label_node(nodes.new("GeometryNodeGridToMesh"), "æŠŠ SDF ç½‘æ ¼è½¬å›ç½‘æ ¼")
+    voxel = label_node(nodes.new("ShaderNodeMath"), "è®¡ç®—å¤‡ç”¨è½¯ç®¡ä½“ç´ å°ºå¯¸")
+    voxel.operation = "DIVIDE"
+    voxel.inputs[1].default_value = VOXEL_PER_RADIUS
+    minimum = label_node(nodes.new("ShaderNodeMath"), "é™åˆ¶å¤‡ç”¨æœ€å°ä½“ç´ å°ºå¯¸")
+    minimum.operation = "MAXIMUM"
+    minimum.inputs[1].default_value = MIN_VOXEL_SIZE
+    for node, x, y in (
+        (circle, *grid(0, 0)), (sweep, *grid(1, 1)), (to_grid, *grid(2, 1)),
+        (mesh, *grid(3, 1)), (voxel, *grid(0, 3)), (minimum, *grid(1, 3)),
+    ):
+        place_node(node, frame, x, y)
+    fit_frame(frame, nodes)
+    links.new(node_in.outputs["æˆªé¢åˆ†æ®µæ•°"], circle.inputs["Resolution"])
+    links.new(node_in.outputs["åŠå¾„"], circle.inputs["Radius"])
+    links.new(node_in.outputs["å‡ ä½•"], sweep.inputs["Curve"])
+    links.new(circle.outputs[0], sweep.inputs["Profile Curve"])
+    links.new(sweep.outputs["Mesh"], to_grid.inputs["Mesh"])
+    links.new(node_in.outputs["åŠå¾„"], voxel.inputs[0])
+    links.new(voxel.outputs[0], minimum.inputs[0])
+    links.new(minimum.outputs[0], to_grid.inputs["Voxel Size"])
+    links.new(to_grid.outputs[0], mesh.inputs["Grid"])
+    links.new(mesh.outputs["Mesh"], node_out.inputs["å‡ ä½•"])
+    return group
+
+
+def build_passthrough_subgroup(index):
+    label = SUBGROUP_NAMES[index]
+    inputs = (("å‡ ä½•", "NodeSocketGeometry", "ä¸Šæ¸¸ç„Šé”¡å‡ ä½•ã€‚"),)
+    outputs = (("å‡ ä½•", "NodeSocketGeometry", "é€ä¼ ç»™ä¸‹æ¸¸çš„ç„Šé”¡å‡ ä½•ã€‚"),)
+    group, node_in, node_out, frame = new_subgroup(label, inputs, outputs, (0.30, 0.30, 0.30))
+    note = add_label(group.nodes, "é¢„ç•™èŠ‚ç‚¹ï¼šåç»­åœ¨æ­¤å¼€å‘" + label, *grid(0, 2), frame)
+    note.width = int(-(-label_width(note.label, cap=False) // GRID_STEP) * GRID_STEP)
+    note.height = 80
+    fit_frame(frame, group.nodes)
+    links = group.links
+    links.new(node_in.outputs["å‡ ä½•"], node_out.inputs["å‡ ä½•"])
+    return group
+
+
+def get_node_group():
+    group = bpy.data.node_groups.get(GROUP_NAME)
+    if group is not None and group.get("schema_version") == SCHEMA_VERSION and all(
+        bpy.data.node_groups.get(name) is not None for name in SUBGROUP_NAMES
+    ):
+        return group
+    remove_old_groups()
+
+    seam_group = build_seam_subgroup()
+    curve_group = build_curve_subgroup()
+    climb_group = build_climb_subgroup()
+    voxel_group = build_voxel_subgroup()
+    silhouette_group = build_passthrough_subgroup(4)
+    surface_group = build_passthrough_subgroup(5)
+    build_backup_subgroup()
+    subgroups = (
+        seam_group, curve_group, climb_group, voxel_group,
+        silhouette_group, surface_group,
+    )
+
+    group = bpy.data.node_groups.new(GROUP_NAME, "GeometryNodeTree")
+    group["schema_version"] = SCHEMA_VERSION
+    socket_a = group.interface.new_socket(name=SOCKET_OBJECT_A, in_out="INPUT", socket_type="NodeSocketObject")
+    socket_b = group.interface.new_socket(name=SOCKET_OBJECT_B, in_out="INPUT", socket_type="NodeSocketObject")
+    radius_socket = group.interface.new_socket(name=SOCKET_RADIUS, in_out="INPUT", socket_type="NodeSocketFloat")
+    resolution_socket = group.interface.new_socket(name=SOCKET_RESOLUTION, in_out="INPUT", socket_type="NodeSocketInt")
+    climb_socket = group.interface.new_socket(name=SOCKET_CLIMB, in_out="INPUT", socket_type="NodeSocketFloat")
+    material_socket = group.interface.new_socket(name=SOCKET_MATERIAL, in_out="INPUT", socket_type="NodeSocketMaterial")
+    geometry_socket = group.interface.new_socket(name="å‡ ä½•", in_out="OUTPUT", socket_type="NodeSocketGeometry")
+    socket_a.description = "å‚ä¸è®¡ç®—çš„ä¸¤ä¸ªé—­åˆç½‘æ ¼ä¸­çš„ç¬¬ä¸€ä¸ªã€‚"
+    socket_b.description = "å‚ä¸è®¡ç®—çš„ä¸¤ä¸ªé—­åˆç½‘æ ¼ä¸­çš„ç¬¬äºŒä¸ªã€‚"
+    radius_socket.description = "ç„Šé”¡åŠå¾„ï¼ŒåŒæ—¶å†³å®šä½“ç´ å°ºå¯¸ä¸çˆ¬é”¡è¦†ç›–èŒƒå›´ã€‚"
+    resolution_socket.description = "æˆªé¢åˆ†æ®µæ•°ï¼Œå¤‡ç”¨è½¯ç®¡ä½¿ç”¨ï¼›å½“å‰æ›²çº¿ç›´å‡ºä½“ç´ è·¯å¾„ä¸æ¶ˆè´¹è¯¥å€¼ã€‚"
+    climb_socket.description = "æ²¿ä¸¤å£æ³•çº¿çš„çˆ¬é”¡å¼ºåº¦ï¼Œ0 åˆ° 1ã€‚"
+    material_socket.description = "ç„Šé”¡ç¯ä½¿ç”¨çš„æè´¨ã€‚"
+    geometry_socket.description = "ç”Ÿæˆçš„ç„Šé”¡ç¯ç½‘æ ¼ã€‚"
+    socket_a.hide_in_modifier = True
+    socket_b.hide_in_modifier = True
+    radius_socket.min_value = 0.0
+    radius_socket.default_value = DEFAULT_RADIUS
+    resolution_socket.min_value = 0
+    resolution_socket.default_value = DEFAULT_RESOLUTION
+    climb_socket.min_value = 0.0
+    climb_socket.max_value = 1.0
+    climb_socket.default_value = DEFAULT_CLIMB
+
+    nodes, links = group.nodes, group.links
+    frames = []
+    FRAME_STEP = 320
+    for index, label in enumerate(FRAME_LABELS):
+        frames.append(add_frame(nodes, label, (0.42, 0.34, 0.28), -1900 + index * FRAME_STEP, 600, 300, 700))
+    group_input = label_node(nodes.new("NodeGroupInput"), "è¾“å…¥ï¼šä¸¤ä¸ªç‰©ä½“ã€åŠå¾„ã€åˆ†æ®µæ•°ã€çˆ¬é”¡å¼ºåº¦ã€æè´¨")
+    group_output = label_node(nodes.new("NodeGroupOutput"), "è¾“å‡ºï¼šç„Šé”¡å‡ ä½•")
+
+    def math_node(frame, operation, *operands, label=""):
+        node = label_node(nodes.new("ShaderNodeMath"), label or ("æ•°å­¦ " + operation))
+        node.operation = operation
+        place_node(node, frame, *grid(0, 3))
+        for index2, operand in enumerate(operands):
+            if isinstance(operand, (int, float)):
+                node.inputs[index2].default_value = operand
+            else:
+                links.new(operand, node.inputs[index2])
+        return node.outputs[0]
+
+    place_node(group_input, frames[0], *grid(0, 0))
+    place_node(group_output, frames[5], *grid(0, 4))
+    instances = []
+    for index, (subgroup, frame) in enumerate(zip(subgroups, frames)):
+        node = label_node(nodes.new("GeometryNodeGroup"), "è°ƒç”¨ " + subgroup.name)
+        node.node_tree = subgroup
+        place_node(node, frame, *grid(0, 1))
+        instances.append(node)
+
+    links.new(group_input.outputs[SOCKET_OBJECT_A], instances[0].inputs[SOCKET_OBJECT_A])
+    links.new(group_input.outputs[SOCKET_OBJECT_B], instances[0].inputs[SOCKET_OBJECT_B])
+    links.new(instances[0].outputs["è¾¹"], instances[1].inputs["è¾¹"])
+    links.new(instances[1].outputs["æ›²çº¿"], instances[2].inputs["å‡ ä½•"])
+    links.new(group_input.outputs[SOCKET_OBJECT_A], instances[2].inputs["ç‰©ä½“ A"])
+    links.new(group_input.outputs[SOCKET_OBJECT_B], instances[2].inputs["ç‰©ä½“ B"])
+    links.new(group_input.outputs[SOCKET_RADIUS], instances[2].inputs["åŠå¾„"])
+    links.new(group_input.outputs[SOCKET_CLIMB], instances[2].inputs["çˆ¬é”¡å¼ºåº¦"])
+    links.new(instances[2].outputs["å‡ ä½•"], instances[3].inputs["æ›²çº¿"])
+    links.new(group_input.outputs[SOCKET_RADIUS], instances[3].inputs["åŠå¾„"])
+    links.new(instances[3].outputs["å‡ ä½•"], instances[4].inputs["å‡ ä½•"])
+    links.new(instances[4].outputs["å‡ ä½•"], instances[5].inputs["å‡ ä½•"])
+
+    set_material = label_node(nodes.new("GeometryNodeSetMaterial"), "è®¾ç½®ç„Šé”¡æè´¨")
+    place_node(set_material, frames[5], *grid(0, 2))
+    links.new(instances[5].outputs["å‡ ä½•"], set_material.inputs["Geometry"])
+    links.new(group_input.outputs[SOCKET_MATERIAL], set_material.inputs["Material"])
+
+    radius_nonpositive = math_node(
+        frames[5], "LESS_THAN", group_input.outputs[SOCKET_RADIUS], 1e-9,
+        label="åŠå¾„éæ­£æ—¶è¾“å‡ºç©ºå‡ ä½•",
+    )
+    empty_tube = label_node(nodes.new("GeometryNodeSwitch"), "åŠå¾„éæ­£æ—¶æ—é€šä½“ç´ è®¡ç®—")
+    empty_tube.input_type = "GEOMETRY"
+    place_node(empty_tube, frames[5], *grid(0, 3))
+    links.new(radius_nonpositive, empty_tube.inputs["Switch"])
+    links.new(set_material.outputs["Geometry"], empty_tube.inputs["False"])
+    links.new(empty_tube.outputs["Output"], group_output.inputs["å‡ ä½•"])
+
+    for frame in frames:
+        fit_frame(frame, nodes)
+    nodes.active = None
+    return group
