@@ -2,7 +2,7 @@ import bpy
 from bpy.props import EnumProperty, FloatProperty, IntProperty
 from bpy.types import Operator
 
-from .geometry import DEFAULT_RADIUS, DEFAULT_RESOLUTION, get_node_group, has_intersection, is_closed_manifold, socket_identifier
+from .geometry import DEFAULT_CLIMB, DEFAULT_RADIUS, DEFAULT_RESOLUTION, get_node_group, has_intersection, is_closed_manifold, socket_identifier
 
 
 def material_items(self, context):
@@ -50,15 +50,13 @@ class OBJECT_OT_solder_on_intersection(Operator):
         max=10.0,
     )
     resolution: IntProperty(name="截面分段数", default=DEFAULT_RESOLUTION, min=0, max=128)
+    climb: FloatProperty(name="爬锡强度", default=DEFAULT_CLIMB, min=0.0, max=1.0)
     material_name: EnumProperty(name="材质", items=material_items)
 
     @classmethod
     def poll(cls, context):
         selected = context.selected_objects
         return len(selected) == 2 and all(obj.type == "MESH" for obj in selected)
-
-    def invoke(self, context, event):
-        return context.window_manager.invoke_props_dialog(self)
 
     def execute(self, context):
         selected = list(context.selected_objects)
@@ -97,6 +95,7 @@ class OBJECT_OT_solder_on_intersection(Operator):
         getattr(inputs, socket_identifier(group, "物体 B")).value = object_b
         getattr(inputs, socket_identifier(group, "半径")).value = max(0.0, self.radius)
         getattr(inputs, socket_identifier(group, "截面分段数")).value = max(0, self.resolution)
+        getattr(inputs, socket_identifier(group, "爬锡强度")).value = min(1.0, max(0.0, self.climb))
         getattr(inputs, socket_identifier(group, "材质")).value = material
         result.update_tag()
         context.view_layer.update()

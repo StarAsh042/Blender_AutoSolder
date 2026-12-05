@@ -1,10 +1,10 @@
 version: 1
 targets:
   - id: V1
-    assert: 'Visual quality of smooth-shaded voxel bead in GUI'
+    assert: 'Visual node-graph readability with labeled sub-groups'
     status: pending_human_review
     source: 'E3'
   - id: V2
-    assert: 'Wall contact and silhouette in Sphere+Cube and moved/rotated variants'
+    assert: 'Visual bead wall contact and climb effect'
     status: pending_human_review
     source: 'E3'

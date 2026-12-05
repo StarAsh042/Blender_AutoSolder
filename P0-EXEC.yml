@@ -1,73 +1,87 @@
 version: 1
-summary: { total: 10, passed: 10, failed: 0 }
+summary: { total: 12, passed: 12, failed: 0 }
 checks:
   - id: C1
     assert: 'Blender 5.3 regression passes with temp on D'
     run: 'export TEMP=D:/dsh-tmp TMP=D:/dsh-tmp TMPDIR=D:/dsh-tmp; python scripts/run_regression.py'
     expect: 'REGRESSION: ALL PASS'
-    measured: 'REGRESSION: ALL PASS in 8.79s (final run; 11.90s earlier run)'
+    measured: 'REGRESSION: ALL PASS in 6.55s'
     result: pass
-    source: 'F9 F12'
+    source: 'F11'
   - id: C2
     assert: 'ruff check passes'
     run: 'python -m ruff check .'
     expect: 'All checks passed!'
     measured: 'All checks passed!'
     result: pass
-    source: 'C3 F13'
+    source: 'C2'
   - id: C3
     assert: 'compileall passes'
     run: 'python -m compileall -q addons tests scripts'
     expect: 'COMPILE_OK'
     measured: 'COMPILE_OK (exit 0)'
     result: pass
-    source: 'C3 F13'
+    source: 'C2'
   - id: C4
-    assert: 'Contact angle is absent from node group and operator'
-    run: 'grep -R "接触角\|contact_angle\|SOCKET_CONTACT_ANGLE" addons tests'
-    expect: 'no matches'
-    measured: 'no matches in addons/tests Python sources'
+    assert: 'Main graph has at least six real GeometryNodeGroup sub-groups'
+    run: 'blender --background --python tests/verify_addon.py'
+    expect: 'VERIFY: PASS real sub-groups'
+    measured: 'VERIFY: PASS real sub-groups: 6 active nested GeometryNodeGroup nodes (获取交界线/清理曲线/爬锡/体素/剪影预留/表面预留)'
     result: pass
-    source: 'F4 F5 F6 F15'
+    source: 'F2 F6 A1'
   - id: C5
-    assert: 'Node group has exactly six functional frames with Chinese labels'
+    assert: 'Every node in main and sub groups has a Chinese label'
     run: 'blender --background --python tests/verify_addon.py'
-    expect: 'six frames, expected labels'
-    measured: "['获取物体交界线', '清理并改为平滑曲线', '转换为体素（默认为平滑光影）', '控制沿着物体面爬锡', '控制焊锡剪影变化（后续开发）', '控制焊锡表面形态（后续开发）']"
+    expect: 'VERIFY: PASS node labels'
+    measured: 'VERIFY: PASS node labels; all nodes in main and six active sub-groups have Chinese labels'
     result: pass
-    source: 'F4 F7 F12'
+    source: 'F3 F8'
   - id: C6
-    assert: 'Internal object SDF difference nodes are absent'
-    run: 'grep -R "SDFGridBoolean\|DIFFERENCE" addons/Blender_AutoSolder/geometry.py'
-    expect: 'no matches'
-    measured: 'no matches'
-    result: pass
-    source: 'A3 F5 F15'
-  - id: C7
-    assert: 'Only key parameters are exposed on the modifier'
+    assert: 'Active voxel sub-group uses PointsToSDFGrid and has no CurveToMesh'
     run: 'blender --background --python tests/verify_addon.py'
-    expect: 'VERIFY: PASS key parameters exposed'
-    measured: 'VERIFY: PASS key parameters exposed; object A/B hidden, radius/resolution/material visible'
+    expect: 'VERIFY: PASS direct curve voxel'
+    measured: 'VERIFY: PASS direct curve voxel; voxel sub-group has GeometryNodePointsToSDFGrid and no GeometryNodeCurveToMesh'
     result: pass
-    source: 'F4 F12'
+    source: 'F4 F5 A2'
+  - id: C7
+    assert: 'Labeled soft-tube backup sub-group exists but is not connected to output'
+    run: 'blender --background --python tests/verify_addon.py'
+    expect: 'VERIFY: PASS soft tube backup'
+    measured: 'VERIFY: PASS soft tube backup; 子组 备用软管（后续实时编辑优化） contains CurveToMesh and is not an active instance'
+    result: pass
+    source: 'A2'
   - id: C8
-    assert: 'Generated bead is watertight and single island without source-object cutting'
-    run: 'python scripts/run_regression.py (behavior assertions)'
-    expect: '0 open edges, 0 crowded edges, islands=1'
-    measured: 'base/shifted/tilted: 0 open edges, 0 crowded edges, islands=1, smooth faces equal polygon count'
+    assert: 'N-panel exposes radius/resolution/material inline and operator has no dialog invoke'
+    run: 'blender --background --python tests/verify_addon.py'
+    expect: 'VERIFY: PASS inline panel params'
+    measured: 'VERIFY: PASS inline panel params; sidebar props solder_radius, solder_resolution, solder_climb, solder_material_name; operator has no dialog invoke'
     result: pass
-    source: 'E1 F14'
+    source: 'F9'
   - id: C9
-    assert: 'Non-intersecting meshes are rejected and radius<=0 does not hang'
-    run: 'python scripts/run_regression.py'
-    expect: 'VERIFY: PASS disjoint meshes produce no ring; negative inputs return'
-    measured: 'VERIFY: PASS disjoint meshes produce no ring; negative radius/resolution clamped; radius=0 empty geometry; final total 8.79s'
+    assert: 'Climb sub-group has SampleNearestSurface and SetPosition and climb changes geometry'
+    run: 'blender --background --python tests/verify_addon.py'
+    expect: 'VERIFY: PASS climb response'
+    measured: 'VERIFY: PASS climb sub-group and climb response; span 0.1984 at climb=0 vs 0.2560 at climb=1'
     result: pass
-    source: 'E1 E2 F12'
+    source: 'F7 A3'
   - id: C10
-    assert: 'Version is 0.9.0 and PR11 body starts with Why'
-    run: 'grep -n "version" addons/Blender_AutoSolder/__init__.py && gh pr view 11'
-    expect: 'version (0, 9, 0); body starts ## Why'
-    measured: 'version (0, 9, 0); pr-body.md starts ## Why; PR creation pending in final step'
+    assert: 'Two reserved future sub-groups exist and are pass-through'
+    run: 'blender --background --python tests/verify_addon.py'
+    expect: 'VERIFY: PASS reserved sub-groups'
+    measured: 'VERIFY: PASS reserved sub-groups; both are real nested groups with labeled frames and GroupInput→GroupOutput pass-through'
     result: pass
-    source: 'F10 C5'
+    source: 'A4'
+  - id: C11
+    assert: 'Bead watertight single island, disjoint rejected, radius<=0 empty'
+    run: 'python scripts/run_regression.py'
+    expect: 'VERIFY: PASS ...'
+    measured: 'base/shifted/tilted: 0 open edges, 0 crowded edges, islands=1, all faces smooth; disjoint rejected; negative clamped; radius=0 empty'
+    result: pass
+    source: 'E1 E2 E4'
+  - id: C12
+    assert: 'Version 0.9.0, schema 7, PR11 open/unmerged with Why body'
+    run: 'grep + gh pr view 11'
+    expect: 'version (0, 9, 0), schema 7, OPEN, body starts ## Why'
+    measured: 'version (0, 9, 0); schema 7; PR11 OPEN/unmerged; body starts ## Why'
+    result: pass
+    source: 'F1 F13 C3'
