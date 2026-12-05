@@ -68,6 +68,6 @@ checks:
     assert: 'Version is 0.9.0 and PR11 body starts with Why'
     run: 'grep -n "version" addons/Blender_AutoSolder/__init__.py && gh pr view 11'
     expect: 'version (0, 9, 0); body starts ## Why'
-    measured: 'version (0, 9, 0); pr-body.md starts ## Why; PR creation pending in final step'
+    measured: 'version (0, 9, 0); PR #11 open, base fix-per-seam-wedge-fit, body starts ## Why'
     result: pass
     source: 'F10 C5'
