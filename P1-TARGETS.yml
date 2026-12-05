@@ -1,10 +1,14 @@
 version: 1
 targets:
   - id: V1
-    assert: 'Visual confirmation in Blender node editor: red warning triangles gone, nodes equal-spaced and aligned, all Chinese labels fully visible'
+    assert: 'Visual confirmation: solder bead edge visibly spreads outward, flattened, smooth transition to centre'
     status: pending_human_review
-    source: 'E3'
+    source: 'E4'
   - id: V2
-    assert: 'Visual bead wall contact and climb effect unchanged'
+    assert: 'Visual confirmation: nodes ordered left-to-right by pipeline, frames sized appropriately, no overlap'
     status: pending_human_review
-    source: 'E3'
+    source: 'E4'
+  - id: V3
+    assert: 'Visual confirmation: material shown as its own dedicated subgroup'
+    status: pending_human_review
+    source: 'E4'

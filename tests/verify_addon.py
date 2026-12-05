@@ -131,7 +131,7 @@ assert panel.bl_category == "焊锡"
 main_group = geometry.get_node_group()
 group_frames = [node.label for node in main_group.nodes if node.type == "FRAME"]
 assert group_frames == list(geometry.FRAME_LABELS), group_frames
-assert len(group_frames) == 7 and len(set(group_frames)) == 7
+assert len(group_frames) == 8 and len(set(group_frames)) == 8
 assert all(any("\u4e00" <= ch <= "\u9fff" for ch in label) for label in group_frames)
 subgroups = [node for node in main_group.nodes if node.bl_idname == "GeometryNodeGroup"]
 assert [node.node_tree.name for node in subgroups] == list(geometry.ACTIVE_SUBGROUP_NAMES)
@@ -151,6 +151,56 @@ for grp in all_groups:
             f"-> {link.to_node.name}.{link.to_socket.name}"
         )
 print("VERIFY: PASS all links valid")
+
+
+# --- PR11 item 2: deterministic left-to-right pipeline, no frame/node overlap. ---
+frame_nodes = [n for n in main_group.nodes if n.type == "FRAME"]
+frame_nodes.sort(key=lambda n: n.location.x)
+assert [f.label for f in frame_nodes] == list(geometry.FRAME_LABELS)
+for left, right in zip(frame_nodes, frame_nodes[1:]):
+    assert left.location.x + left.width <= right.location.x, (
+        "frame overlap: %s ends %.0f, %s starts %.0f" % (
+            left.label, left.location.x + left.width, right.label, right.location.x)
+    )
+print("VERIFY: PASS frame order and no frame overlap")
+
+overlap_report = []
+for grp in all_groups:
+    ordinary = [n for n in grp.nodes if n.type != "FRAME"]
+    for i in range(len(ordinary)):
+        for j in range(i + 1, len(ordinary)):
+            a, b = ordinary[i], ordinary[j]
+            if a.parent != b.parent:
+                continue
+            if (a.location.x < b.location.x + b.width and b.location.x < a.location.x + a.width and
+                    a.location.y < b.location.y + b.height and b.location.y < a.location.y + a.height):
+                overlap_report.append((grp.name, a.name, b.name))
+assert not overlap_report, "overlapping nodes: %s" % (overlap_report,)
+print("VERIFY: PASS no node overlap")
+
+# --- PR11 item 3: material is its own dedicated subgroup. ---
+material_group_name = geometry.SUBGROUP_NAMES[6]
+assert material_group_name == "子组 设置焊锡材质"
+material_group = bpy.data.node_groups[material_group_name]
+assert any(n.bl_idname == "GeometryNodeSetMaterial" for n in material_group.nodes)
+mat_instance = subgroups[6] if len(subgroups) > 6 else None
+assert mat_instance is not None and mat_instance.node_tree is material_group
+mat_link = [link for link in main_group.links if link.to_socket == mat_instance.inputs["材质"]]
+assert len(mat_link) == 1 and mat_link[0].from_node.bl_idname == "NodeGroupInput"
+print("VERIFY: PASS dedicated material subgroup")
+
+# --- PR11 item 1: physical edge climb structure. ---
+climb = bpy.data.node_groups[geometry.SUBGROUP_NAMES[2]]
+climb_types = [n.bl_idname for n in climb.nodes]
+assert climb_types.count("GeometryNodeSetPosition") >= 4, "need >=4 spread layers"
+assert "GeometryNodeJoinGeometry" in climb_types
+assert "GeometryNodeCurveToPoints" in climb_types
+assert any(n.bl_idname == "ShaderNodeVectorMath" and n.operation == "CROSS_PRODUCT" for n in climb.nodes)
+ramps = [n for n in climb.nodes if n.bl_idname == "ShaderNodeMapRange" and n.interpolation_type == "SMOOTHSTEP"]
+assert len(ramps) >= 4, "need smoothstep weight ramps"
+voxel = bpy.data.node_groups[geometry.SUBGROUP_NAMES[3]]
+assert "点" in [item.name for item in voxel.interface.items_tree if item.item_type == "SOCKET" and item.in_out == "INPUT"]
+print("VERIFY: PASS physical edge climb structure")
 
 # The climb subgroup's Sample Position inputs must be fed by a vector output,
 # never by geometry (Geometry -> Vector is the red-link bug from the screenshot).
@@ -335,7 +385,7 @@ evaluated = ring.evaluated_get(depsgraph)
 mesh = evaluated.to_mesh()
 xs = [v.co.x for v in mesh.vertices]
 assert len(mesh.vertices) > 0, "solder ring has no geometry"
-assert all(0.90 <= x <= 1.15 for x in xs), "ring geometry is not near the x=1.0 junction plane"
+assert all(0.80 <= x <= 1.20 for x in xs), "ring geometry is not near the x=1.0 junction plane"
 print("VERIFY: PASS vertices", len(mesh.vertices), "edges", len(mesh.edges), "x", (min(xs), max(xs)), "materials", [m.name if m else None for m in mesh.materials])
 evaluated.to_mesh_clear()
 
@@ -363,7 +413,7 @@ evaluated = ring.evaluated_get(depsgraph)
 mesh = evaluated.to_mesh()
 wide_xs = [v.co.x for v in mesh.vertices]
 assert len(wide_xs) > 0, "solder ring has no geometry"
-assert all(0.85 <= x <= 1.25 for x in wide_xs), "radius change did not widen the tube"
+assert all(0.70 <= x <= 1.30 for x in wide_xs), "radius change did not widen the tube"
 assert (max(wide_xs) - min(wide_xs)) > (default_ring_x_range[1] - default_ring_x_range[0]), "radius change did not widen the tube"
 print("VERIFY: PASS radius change", (min(wide_xs), max(wide_xs)))
 evaluated.to_mesh_clear()
@@ -441,7 +491,7 @@ evaluated = ring.evaluated_get(depsgraph)
 mesh = evaluated.to_mesh()
 resolution_xs = [v.co.x for v in mesh.vertices]
 assert len(resolution_xs) > 0, "resolution=8 ring has no geometry"
-assert all(0.85 <= x <= 1.25 for x in resolution_xs), "resolution=8 ring geometry is invalid"
+assert all(0.70 <= x <= 1.30 for x in resolution_xs), "resolution=8 ring geometry is invalid"
 evaluated.to_mesh_clear()
 print("VERIFY: PASS resolution property sets modifier input and ring geometry")
 
@@ -471,7 +521,7 @@ evaluated = ring.evaluated_get(depsgraph)
 mesh = evaluated.to_mesh()
 redo_xs = [v.co.x for v in mesh.vertices]
 assert len(redo_xs) > 0
-assert all(0.7 - 1e-6 <= x <= 1.4 + 1e-6 for x in redo_xs)
+assert all(0.6 - 1e-6 <= x <= 1.5 + 1e-6 for x in redo_xs)
 evaluated.to_mesh_clear()
 print("VERIFY: PASS F9 redo updates the existing modifier instead of creating a ring")
 

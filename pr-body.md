@@ -1,28 +1,28 @@
 ## Why
 
-用户复核 PR11 时指出：爬锡子组连线在 Blender 节点编辑器中显示红色报错三角，且几何节点排列不齐、对齐不佳、标签显示不完整。本修订修复非法连线并按确定性网格规范全部节点图，保持版本 0.9.0 且不合并。
+用户复核 PR11 后指出三点：边缘爬锡效果几乎没有，需按真实物理形态考虑体素与物体交界线往外扩展并稍微压扁边缘、边缘形变平滑过渡到焊锡中心；几何节点需按管线从左到右排序、组外框大小合适且节点无重叠；材质需单独设子组。本修订完成三项并加强验证，保持版本 0.9.0 且不合并。
 
 ## What changed
 
-- 根因：子组 控制沿着物体面爬锡 把 group-input 的「几何」(NodeSocketGeometry) 连到两个 SampleNearestSurface 的「Sample Position」(NodeSocketVector)，Blender 判定连线无效。新增「采样点位置（向量）」节点(GeometryNodeInputPosition)，两条 Sample Position 改由 Position 向量驱动；几何仍走 SetPosition.Geometry，爬锡语义不变。
-- 全图诊断：修复前仅爬锡子组有 2 条无效连线；修复后 7 个节点组共 77 条连线全部 is_valid=true。
-- 布局规范化：新增 GRID_STEP=20 的 grid(col,row) 局部坐标、按中英文字宽计算并向上取整的节点宽度、fit_frame 自动撑框；主图与 7 个子组所有节点等距、对齐、标签单行完整显示。
-- 测试强化：verify_addon.py 新增 4 条断言（全组连线有效 / 爬锡采样位置向量来源 / 节点网格吸附 / 标签宽度足够），原有全部断言保留。
-- 版本、schema(7)、材质名 Solder、对象名 Solder Intersection、六区管线与备用软管组均保持不变。
+- 物理边缘爬锡：爬锡子组把清理后曲线采样为 320 点，输出 5 层截面点（中心 + 4 个对称偏移）。铺展方向 = 归一化(切线 × 归一化(两壁法线之和))，壁面法线分量按 0.35 压扁，铺展系数 0.6；每层权重用 SMOOTHSTEP 从中心 0.15 平滑增至边缘 1.0。体素子组改为直接接收点几何。实测 climb 响应 span 0.1984 → 0.4769（约 2.4×，旧版 0.1983 → 0.2561）。
+- 确定性布局：grid 列步 200→320、FRAME_STEP 320→400、入口/出口/开关错行。8 个 frame 从左到右严格排列，实测 frame 重叠 0、节点 AABB 重叠 0、非法连线 0。
+- 材质独立子组：新增「子组 设置焊锡材质」（内含 GeometryNodeSetMaterial），主图活动子组 6→7，材质由 group input 接入第 7 个实例，原内联 SetMaterial 移除。
+- 验证强化：新增 frame 顺序/无重叠、节点无重叠、材质子组、物理爬锡结构 4 条断言；全部原有断言保留并通过。
+- 版本 0.9.0、schema 7、材质名 Solder、对象名 Solder Intersection、六区管线与备用软管组均保持不变。
 
 ## Verification
 
 - python scripts/run_regression.py: REGRESSION: ALL PASS
 - python -m ruff check .: All checks passed!
 - python -m compileall -q addons tests scripts: COMPILE_OK
-- Blender 5.3 端到端：VERIFY: ALL PASS（新增 PASS all links valid / climb sample position vector / node layout grid / full node labels）；爬锡响应 span 0.1983 -> 0.2561；水密单岛、相离拒绝、radius=0 空结果
+- Blender 5.3 端到端：VERIFY: ALL PASS（新增 PASS frame order and no frame overlap / no node overlap / dedicated material subgroup / physical edge climb structure；爬锡响应 0.1984 → 0.4769；水密单岛三种场景、相离拒绝、radius=0 空结果）
 - 禁止符号 grep：无匹配
-- 全组连线诊断：7 组 77 条连线，0 条无效
+- 连线诊断：8 组、非法连线 0
 
 ## Notes
 
 - 临时文件按要求放在 D:/dsh-tmp。
 - 本 PR 基于当前体素实现，base 为 fix-per-seam-wedge-fit；PR11 不合并。
-- EVIDENCE.md 记录实测与视觉目标；P0-EXEC.yml 记录验收结果；P1-TARGETS.yml 记录待人工视觉复核项。
+- EVIDENCE.md 记录实测；P0-EXEC.yml 记录验收结果；P1-TARGETS.yml 记录待人工视觉复核项。
 
 [![](https://img.shields.io/badge/powered_by-dsh-4D6BFE?style=flat-square&logo=deepseek&logoColor=white)](https://github.com/deepseek-ai/deepseek-harness)

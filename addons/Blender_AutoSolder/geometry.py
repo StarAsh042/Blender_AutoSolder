@@ -23,6 +23,9 @@ SEAM_SAMPLES = 64
 VOXEL_SAMPLES = 320
 VOXEL_PER_RADIUS = 4.0
 MIN_VOXEL_SIZE = 1e-4
+# Edge-climb profile: outward spread dominates, wall-normal lift is flattened.
+SPREAD_FACTOR = 0.6
+FLATTEN_FACTOR = 0.35
 
 # Deterministic node-graph layout: every node snaps to this grid so columns
 # and rows line up, and every label gets enough width to render in full.
@@ -40,6 +43,7 @@ FRAME_VOXEL = "转换为体素（默认为平滑光影）"
 FRAME_CLIMB = "控制沿着物体面爬锡"
 FRAME_SILHOUETTE = "控制焊锡剪影变化（后续开发）"
 FRAME_SURFACE = "控制焊锡表面形态（后续开发）"
+FRAME_MATERIAL = "设置焊锡材质"
 FRAME_BACKUP = "备用软管（后续实时编辑优化）"
 FRAME_LABELS = (
     FRAME_SEAM,
@@ -48,6 +52,7 @@ FRAME_LABELS = (
     FRAME_VOXEL,
     FRAME_SILHOUETTE,
     FRAME_SURFACE,
+    FRAME_MATERIAL,
     FRAME_BACKUP,
 )
 SUBGROUP_NAMES = (
@@ -57,10 +62,11 @@ SUBGROUP_NAMES = (
     "子组 转换为体素（默认为平滑光影）",
     "子组 控制焊锡剪影变化（后续开发）",
     "子组 控制焊锡表面形态（后续开发）",
+    "子组 设置焊锡材质",
     "子组 备用软管（后续实时编辑优化）",
 )
-ACTIVE_SUBGROUP_NAMES = SUBGROUP_NAMES[:6]
-BACKUP_SUBGROUP_NAME = SUBGROUP_NAMES[6]
+ACTIVE_SUBGROUP_NAMES = SUBGROUP_NAMES[:7]
+BACKUP_SUBGROUP_NAME = SUBGROUP_NAMES[7]
 
 
 def socket_identifier(group, name):
@@ -127,7 +133,7 @@ def frame_bounds(nodes, frame):
 
 def grid(col, row):
     """Non-negative local coordinates for a node inside its frame."""
-    return (60 + col * 200, 60 + row * 160)
+    return (60 + col * 320, 60 + row * 160)
 
 
 def fit_frame(frame, nodes):
@@ -166,8 +172,8 @@ def new_subgroup(name, inputs, outputs, color):
     node_in = label_node(group.nodes.new("NodeGroupInput"), "入口 " + name)
     node_out = label_node(group.nodes.new("NodeGroupOutput"), "出口 " + name)
     frame = add_frame(group.nodes, name, color, -1160, 520, 1800, 1100)
-    place_node(node_in, frame, *grid(0, 0))
-    place_node(node_out, frame, *grid(8, 0))
+    place_node(node_in, frame, *grid(0, 6))
+    place_node(node_out, frame, *grid(12, 0))
     return group, node_in, node_out, frame
 
 
@@ -272,18 +278,26 @@ def build_curve_subgroup():
     links.new(to_points.outputs["Points"], node_out.inputs["点"])
     return group
 
-
 def build_climb_subgroup():
+    """Expand the seam cross-section: flattened edges, smooth ramp to centre.
+
+    Five concentric point layers (centre + four symmetric offsets) are emitted
+    instead of a single displaced curve.  Layer offset combines an outward
+    spread direction (tangent x joint normal) with a much smaller wall-normal
+    lift, so the bead edge is visibly wider but flattened; the weight ramps
+    smoothly from zero at the centre to one at the outermost edge.
+    """
     inputs = (
-        ("几何", "NodeSocketGeometry", "待爬锡的曲线。"),
+        ("几何", "NodeSocketGeometry", "待爬锡的清理后交界线曲线。"),
         ("物体 A", "NodeSocketObject", "参与计算的第一个物体。"),
         ("物体 B", "NodeSocketObject", "参与计算的第二个物体。"),
-        ("半径", "NodeSocketFloat", "焊锡半径，决定爬锡覆盖量。"),
-        ("爬锡强度", "NodeSocketFloat", "沿两壁法线爬锡的强度，0 到 1。"),
+        ("半径", "NodeSocketFloat", "焊锡半径，决定边缘铺展与爬锡覆盖量。"),
+        ("爬锡强度", "NodeSocketFloat", "沿两壁爬锡的强度，0 到 1。"),
     )
-    outputs = (("几何", "NodeSocketGeometry", "沿两壁爬锡后的曲线。"),)
+    outputs = (("几何", "NodeSocketGeometry", "沿交界线向外扩展并压扁的点几何，供体素化。"),)
     group, node_in, node_out, frame = new_subgroup(SUBGROUP_NAMES[2], inputs, outputs, (0.44, 0.32, 0.40))
     nodes, links = group.nodes, group.links
+
     info_a = label_node(nodes.new("GeometryNodeObjectInfo"), "读取壁面 A 的世界几何")
     info_b = label_node(nodes.new("GeometryNodeObjectInfo"), "读取壁面 B 的世界几何")
     transform_a = label_node(nodes.new("GeometryNodeTransform"), "把壁面 A 变换到世界坐标")
@@ -293,31 +307,72 @@ def build_climb_subgroup():
     sample_a = label_node(nodes.new("GeometryNodeSampleNearestSurface"), "在采样点处取壁面 A 法线")
     sample_b = label_node(nodes.new("GeometryNodeSampleNearestSurface"), "在采样点处取壁面 B 法线")
     sample_position = label_node(nodes.new("GeometryNodeInputPosition"), "采样点位置（向量）")
+    to_points = label_node(nodes.new("GeometryNodeCurveToPoints"), "沿交界线生成中心采样点")
+    to_points.inputs["Count"].default_value = VOXEL_SAMPLES
     add_normals = label_node(nodes.new("ShaderNodeVectorMath"), "合成两壁法线方向")
     add_normals.operation = "ADD"
-    normalize = label_node(nodes.new("ShaderNodeVectorMath"), "归一化爬锡方向")
-    normalize.operation = "NORMALIZE"
-    scale = label_node(nodes.new("ShaderNodeVectorMath"), "按半径与爬锡强度缩放偏移")
-    scale.operation = "SCALE"
-    half = label_node(nodes.new("ShaderNodeMath"), "把爬锡强度限制为半数偏移")
-    half.operation = "MULTIPLY"
-    half.inputs[1].default_value = 0.5
-    amount = label_node(nodes.new("ShaderNodeMath"), "计算实际爬锡偏移量")
-    amount.operation = "MULTIPLY"
-    set_pos = label_node(nodes.new("GeometryNodeSetPosition"), "将曲线点沿两壁方向偏移形成爬锡")
-    positions = (
+    joint = label_node(nodes.new("ShaderNodeVectorMath"), "归一化两壁合成法线")
+    joint.operation = "NORMALIZE"
+    spread = label_node(nodes.new("ShaderNodeVectorMath"), "切线与法线叉乘得到向外铺展方向")
+    spread.operation = "CROSS_PRODUCT"
+    spread_dir = label_node(nodes.new("ShaderNodeVectorMath"), "归一化向外铺展方向")
+    spread_dir.operation = "NORMALIZE"
+    base = label_node(nodes.new("ShaderNodeMath"), "半径乘以爬锡强度得到基础覆盖量")
+    base.operation = "MULTIPLY"
+
+    layer_nodes = []
+    for weight in (-1.0, -0.5, 0.5, 1.0):
+        ramp = label_node(nodes.new("ShaderNodeMapRange"), "边缘权重平滑过渡")
+        ramp.data_type = "FLOAT"
+        ramp.interpolation_type = "SMOOTHSTEP"
+        ramp.inputs["From Min"].default_value = 0.0
+        ramp.inputs["From Max"].default_value = 1.0
+        ramp.inputs["To Min"].default_value = 0.15
+        ramp.inputs["To Max"].default_value = 1.0
+        ramp.inputs["Value"].default_value = abs(weight)
+        spread_scale = label_node(nodes.new("ShaderNodeMath"), "按权重放大向外铺展量")
+        spread_scale.operation = "MULTIPLY"
+        spread_scale.inputs[1].default_value = SPREAD_FACTOR
+        lift_scale = label_node(nodes.new("ShaderNodeMath"), "压扁：缩小壁面法线爬升量")
+        lift_scale.operation = "MULTIPLY"
+        lift_scale.inputs[1].default_value = FLATTEN_FACTOR
+        spread_vec = label_node(nodes.new("ShaderNodeVectorMath"), "向外铺展向量")
+        spread_vec.operation = "SCALE"
+        lift_vec = label_node(nodes.new("ShaderNodeVectorMath"), "压扁后的爬升向量")
+        lift_vec.operation = "SCALE"
+        offset = label_node(nodes.new("ShaderNodeVectorMath"), "合成边缘点偏移")
+        offset.operation = "ADD"
+        sign = -1.0 if weight < 0 else 1.0
+        signed = label_node(nodes.new("ShaderNodeVectorMath"), "按边缘方向翻转偏移")
+        signed.operation = "SCALE"
+        signed.inputs["Scale"].default_value = sign
+        set_pos = label_node(nodes.new("GeometryNodeSetPosition"), "在边缘生成一层扩展点")
+        layer_nodes.append((weight, ramp, spread_scale, lift_scale, spread_vec, lift_vec, offset, signed, set_pos))
+
+    join = label_node(nodes.new("GeometryNodeJoinGeometry"), "合并中心与四层边缘点")
+
+    positions = [
         (info_a, *grid(0, 0)), (info_b, *grid(0, 2)),
         (transform_a, *grid(1, 0)), (transform_b, *grid(1, 2)),
         (normal_a, *grid(0, 4)), (normal_b, *grid(1, 4)),
-        (sample_position, *grid(2, 4)),
+        (sample_position, *grid(2, 4)), (to_points, *grid(2, 5)),
         (sample_a, *grid(3, 0)), (sample_b, *grid(3, 2)),
-        (add_normals, *grid(4, 1)), (normalize, *grid(5, 1)),
-        (half, *grid(4, 3)), (amount, *grid(5, 3)),
-        (scale, *grid(6, 1)), (set_pos, *grid(7, 1)),
-    )
+        (add_normals, *grid(4, 1)), (joint, *grid(5, 1)),
+        (spread, *grid(6, 1)), (spread_dir, *grid(7, 1)),
+        (base, *grid(4, 3)),
+    ]
+    for col, (_, ramp, spread_scale, lift_scale, spread_vec, lift_vec, offset, signed, set_pos) in enumerate(layer_nodes):
+        row = 7 + col
+        positions.extend([
+            (ramp, *grid(0, row)), (spread_scale, *grid(1, row)), (lift_scale, *grid(2, row)),
+            (spread_vec, *grid(3, row)), (lift_vec, *grid(4, row)),
+            (offset, *grid(5, row)), (signed, *grid(6, row)), (set_pos, *grid(7, row)),
+        ])
+    positions.append((join, *grid(0, 12)))
     for node, x, y in positions:
         place_node(node, frame, x, y)
     fit_frame(frame, nodes)
+
     info_a.inputs["As Instance"].default_value = False
     info_b.inputs["As Instance"].default_value = False
     links.new(node_in.outputs["物体 A"], info_a.inputs["Object"])
@@ -335,27 +390,30 @@ def build_climb_subgroup():
     links.new(sample_position.outputs["Position"], sample_b.inputs["Sample Position"])
     links.new(sample_a.outputs["Value"], add_normals.inputs[0])
     links.new(sample_b.outputs["Value"], add_normals.inputs[1])
-    links.new(add_normals.outputs["Vector"], normalize.inputs["Vector"])
-    links.new(node_in.outputs["半径"], amount.inputs[0])
-    links.new(node_in.outputs["爬锡强度"], half.inputs[0])
-    links.new(half.outputs[0], amount.inputs[1])
-    links.new(normalize.outputs["Vector"], scale.inputs[0])
-    links.new(amount.outputs[0], scale.inputs["Scale"])
-    links.new(node_in.outputs["几何"], set_pos.inputs["Geometry"])
-    links.new(scale.outputs["Vector"], set_pos.inputs["Offset"])
-    links.new(set_pos.outputs["Geometry"], node_out.inputs["几何"])
+    links.new(add_normals.outputs["Vector"], joint.inputs["Vector"])
+    links.new(joint.outputs["Vector"], spread.inputs[0])
+    links.new(to_points.outputs["Tangent"], spread.inputs[1])
+    links.new(spread.outputs["Vector"], spread_dir.inputs["Vector"])
+    links.new(node_in.outputs["半径"], base.inputs[0])
+    links.new(node_in.outputs["爬锡强度"], base.inputs[1])
+    for _, ramp, spread_scale, lift_scale, spread_vec, lift_vec, offset, signed, set_pos in layer_nodes:
+        links.new(ramp.outputs["Result"], spread_scale.inputs[0])
+        links.new(ramp.outputs["Result"], lift_scale.inputs[0])
+        links.new(base.outputs[0], spread_scale.inputs[1])
+        links.new(base.outputs[0], lift_scale.inputs[1])
+        links.new(spread_dir.outputs["Vector"], spread_vec.inputs["Vector"])
+        links.new(spread_scale.outputs[0], spread_vec.inputs["Scale"])
+        links.new(joint.outputs["Vector"], lift_vec.inputs["Vector"])
+        links.new(lift_scale.outputs[0], lift_vec.inputs["Scale"])
+        links.new(spread_vec.outputs["Vector"], offset.inputs[0])
+        links.new(lift_vec.outputs["Vector"], offset.inputs[1])
+        links.new(offset.outputs["Vector"], signed.inputs["Vector"])
+        links.new(to_points.outputs["Points"], set_pos.inputs["Geometry"])
+        links.new(signed.outputs["Vector"], set_pos.inputs["Offset"])
+        links.new(set_pos.outputs["Geometry"], join.inputs["Geometry"])
+    links.new(node_in.outputs["几何"], to_points.inputs["Curve"])
+    links.new(join.outputs["Geometry"], node_out.inputs["几何"])
     return group
-
-
-def build_voxel_subgroup():
-    inputs = (
-        ("曲线", "NodeSocketGeometry", "爬锡后的交界线曲线。"),
-        ("半径", "NodeSocketFloat", "焊锡点半径与体素尺寸依据。"),
-    )
-    outputs = (("几何", "NodeSocketGeometry", "由曲线点直接生成的平滑光影体素网格。"),)
-    group, node_in, node_out, frame = new_subgroup(SUBGROUP_NAMES[3], inputs, outputs, (0.28, 0.38, 0.44))
-    nodes, links = group.nodes, group.links
-    to_points = label_node(nodes.new("GeometryNodeCurveToPoints"), "从曲线直接生成等距点，不经过软管")
     to_sdf = label_node(nodes.new("GeometryNodePointsToSDFGrid"), "把点直接转换为 SDF 体素网格")
     to_mesh = label_node(nodes.new("GeometryNodeGridToMesh"), "把 SDF 网格转为实体网格")
     smooth = label_node(nodes.new("GeometryNodeSetShadeSmooth"), "设置平滑光影")
@@ -384,6 +442,62 @@ def build_voxel_subgroup():
     links.new(to_sdf.outputs["SDF Grid"], to_mesh.inputs["Grid"])
     links.new(to_mesh.outputs["Mesh"], smooth.inputs["Mesh"])
     links.new(smooth.outputs["Mesh"], node_out.inputs["几何"])
+    return group
+
+
+def build_voxel_subgroup():
+    inputs = (
+        ("点", "NodeSocketGeometry", "爬锡子组输出的带截面扩展点几何。"),
+        ("半径", "NodeSocketFloat", "焊锡点半径与体素尺寸依据。"),
+    )
+    outputs = (("几何", "NodeSocketGeometry", "由点直接生成的平滑光影体素网格。"),)
+    group, node_in, node_out, frame = new_subgroup(SUBGROUP_NAMES[3], inputs, outputs, (0.28, 0.38, 0.44))
+    nodes, links = group.nodes, group.links
+    to_sdf = label_node(nodes.new("GeometryNodePointsToSDFGrid"), "把点直接转换为 SDF 体素网格")
+    to_mesh = label_node(nodes.new("GeometryNodeGridToMesh"), "把 SDF 网格转为实体网格")
+    smooth = label_node(nodes.new("GeometryNodeSetShadeSmooth"), "设置平滑光影")
+    voxel = label_node(nodes.new("ShaderNodeMath"), "按半径计算体素尺寸")
+    voxel.operation = "DIVIDE"
+    voxel.inputs[1].default_value = VOXEL_PER_RADIUS
+    minimum = label_node(nodes.new("ShaderNodeMath"), "限制最小体素尺寸防止退化")
+    minimum.operation = "MAXIMUM"
+    minimum.inputs[1].default_value = MIN_VOXEL_SIZE
+    for node, x, y in (
+        (to_sdf, *grid(0, 1)), (to_mesh, *grid(1, 1)),
+        (smooth, *grid(2, 1)), (voxel, *grid(0, 3)), (minimum, *grid(1, 3)),
+    ):
+        place_node(node, frame, x, y)
+    fit_frame(frame, nodes)
+    to_mesh.inputs["Threshold"].default_value = 0.0
+    to_mesh.inputs["Adaptivity"].default_value = 0.0
+    smooth.inputs["Shade Smooth"].default_value = True
+    links.new(node_in.outputs["点"], to_sdf.inputs["Points"])
+    links.new(node_in.outputs["半径"], to_sdf.inputs["Radius"])
+    links.new(node_in.outputs["半径"], voxel.inputs[0])
+    links.new(voxel.outputs[0], minimum.inputs[0])
+    links.new(minimum.outputs[0], to_sdf.inputs["Voxel Size"])
+    links.new(to_sdf.outputs["SDF Grid"], to_mesh.inputs["Grid"])
+    links.new(to_mesh.outputs["Mesh"], smooth.inputs["Mesh"])
+    links.new(smooth.outputs["Mesh"], node_out.inputs["几何"])
+    return group
+
+
+
+def build_material_subgroup():
+    """Dedicated subgroup that assigns the solder material to the geometry."""
+    inputs = (
+        ("几何", "NodeSocketGeometry", "上游焊锡几何。"),
+        ("材质", "NodeSocketMaterial", "要赋予焊锡的材质。"),
+    )
+    outputs = (("几何", "NodeSocketGeometry", "已设置材质的焊锡几何。"),)
+    group, node_in, node_out, frame = new_subgroup(SUBGROUP_NAMES[6], inputs, outputs, (0.36, 0.30, 0.44))
+    nodes, links = group.nodes, group.links
+    set_mat = label_node(nodes.new("GeometryNodeSetMaterial"), "把焊锡材质赋予几何")
+    place_node(set_mat, frame, *grid(0, 1))
+    fit_frame(frame, nodes)
+    links.new(node_in.outputs["几何"], set_mat.inputs["Geometry"])
+    links.new(node_in.outputs["材质"], set_mat.inputs["Material"])
+    links.new(set_mat.outputs["Geometry"], node_out.inputs["几何"])
     return group
 
 
@@ -453,10 +567,11 @@ def get_node_group():
     voxel_group = build_voxel_subgroup()
     silhouette_group = build_passthrough_subgroup(4)
     surface_group = build_passthrough_subgroup(5)
+    material_group = build_material_subgroup()
     build_backup_subgroup()
     subgroups = (
         seam_group, curve_group, climb_group, voxel_group,
-        silhouette_group, surface_group,
+        silhouette_group, surface_group, material_group,
     )
 
     group = bpy.data.node_groups.new(GROUP_NAME, "GeometryNodeTree")
@@ -487,9 +602,9 @@ def get_node_group():
 
     nodes, links = group.nodes, group.links
     frames = []
-    FRAME_STEP = 320
+    FRAME_STEP = 400
     for index, label in enumerate(FRAME_LABELS):
-        frames.append(add_frame(nodes, label, (0.42, 0.34, 0.28), -1900 + index * FRAME_STEP, 600, 300, 700))
+        frames.append(add_frame(nodes, label, (0.42, 0.34, 0.28), -1900 + index * FRAME_STEP, 600, 360, 700))
     group_input = label_node(nodes.new("NodeGroupInput"), "输入：两个物体、半径、分段数、爬锡强度、材质")
     group_output = label_node(nodes.new("NodeGroupOutput"), "输出：焊锡几何")
 
@@ -505,7 +620,7 @@ def get_node_group():
         return node.outputs[0]
 
     place_node(group_input, frames[0], *grid(0, 0))
-    place_node(group_output, frames[5], *grid(0, 4))
+    place_node(group_output, frames[6], *grid(0, 5))
     instances = []
     for index, (subgroup, frame) in enumerate(zip(subgroups, frames)):
         node = label_node(nodes.new("GeometryNodeGroup"), "调用 " + subgroup.name)
@@ -521,25 +636,22 @@ def get_node_group():
     links.new(group_input.outputs[SOCKET_OBJECT_B], instances[2].inputs["物体 B"])
     links.new(group_input.outputs[SOCKET_RADIUS], instances[2].inputs["半径"])
     links.new(group_input.outputs[SOCKET_CLIMB], instances[2].inputs["爬锡强度"])
-    links.new(instances[2].outputs["几何"], instances[3].inputs["曲线"])
+    links.new(instances[2].outputs["几何"], instances[3].inputs["点"])
     links.new(group_input.outputs[SOCKET_RADIUS], instances[3].inputs["半径"])
     links.new(instances[3].outputs["几何"], instances[4].inputs["几何"])
     links.new(instances[4].outputs["几何"], instances[5].inputs["几何"])
-
-    set_material = label_node(nodes.new("GeometryNodeSetMaterial"), "设置焊锡材质")
-    place_node(set_material, frames[5], *grid(0, 2))
-    links.new(instances[5].outputs["几何"], set_material.inputs["Geometry"])
-    links.new(group_input.outputs[SOCKET_MATERIAL], set_material.inputs["Material"])
+    links.new(instances[5].outputs["几何"], instances[6].inputs["几何"])
+    links.new(group_input.outputs[SOCKET_MATERIAL], instances[6].inputs["材质"])
 
     radius_nonpositive = math_node(
-        frames[5], "LESS_THAN", group_input.outputs[SOCKET_RADIUS], 1e-9,
+        frames[6], "LESS_THAN", group_input.outputs[SOCKET_RADIUS], 1e-9,
         label="半径非正时输出空几何",
     )
     empty_tube = label_node(nodes.new("GeometryNodeSwitch"), "半径非正时旁通体素计算")
     empty_tube.input_type = "GEOMETRY"
-    place_node(empty_tube, frames[5], *grid(0, 3))
+    place_node(empty_tube, frames[6], *grid(0, 4))
     links.new(radius_nonpositive, empty_tube.inputs["Switch"])
-    links.new(set_material.outputs["Geometry"], empty_tube.inputs["False"])
+    links.new(instances[6].outputs["几何"], empty_tube.inputs["False"])
     links.new(empty_tube.outputs["Output"], group_output.inputs["几何"])
 
     for frame in frames:

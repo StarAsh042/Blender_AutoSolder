@@ -1,13 +1,13 @@
 version: 1
-summary: { total: 14, passed: 14, failed: 0 }
+summary: { total: 15, passed: 15, failed: 0 }
 checks:
   - id: C1
     assert: 'Blender 5.3 regression passes with temp on D'
     run: 'export TEMP=D:/dsh-tmp TMP=D:/dsh-tmp TMPDIR=D:/dsh-tmp; python scripts/run_regression.py'
     expect: 'REGRESSION: ALL PASS'
-    measured: 'REGRESSION: ALL PASS in 6.66s; VERIFY: ALL PASS'
+    measured: 'REGRESSION: ALL PASS in 7.38s; VERIFY: ALL PASS; climb response (0.1984, 0.4769); radius widens (0.1684, 0.3375)'
     result: pass
-    source: 'F11'
+    source: 'F5 F8'
   - id: C2
     assert: 'ruff check passes'
     run: 'python -m ruff check .'
@@ -23,79 +23,86 @@ checks:
     result: pass
     source: 'C1'
   - id: C4
-    assert: 'No invalid links in any node group (no red warning triangles)'
+    assert: 'Physical edge climb: 5 point layers, outward spread, flattened normal, smoothstep ramp'
     run: 'blender --background --python tests/verify_addon.py'
-    expect: 'VERIFY: PASS all links valid'
-    measured: 'VERIFY: PASS all links valid; diagnostic: 7 groups, 77 links, 0 invalid'
+    expect: 'VERIFY: PASS physical edge climb structure'
+    measured: 'VERIFY: PASS physical edge climb structure; >=4 SetPosition layers, CROSS_PRODUCT, 4 SMOOTHSTEP ramps, CurveToPoints, JoinGeometry'
     result: pass
-    source: 'F2 F3 F4'
+    source: 'F4'
   - id: C5
-    assert: 'Climb Sample Position inputs are fed by vector Position output'
+    assert: 'Climb strength visibly widens the bead (physical edge spread)'
     run: 'blender --background --python tests/verify_addon.py'
-    expect: 'VERIFY: PASS climb sample position vector'
-    measured: 'VERIFY: PASS climb sample position vector; GeometryNodeInputPosition -> both sample inputs'
+    expect: 'VERIFY: PASS climb response'
+    measured: 'VERIFY: PASS climb response (0.1984, 0.4769) span ratio ~2.4x'
     result: pass
-    source: 'F2 F5'
+    source: 'F5'
   - id: C6
-    assert: 'Every node snaps to deterministic layout grid with adequate width'
+    assert: 'Geometry nodes ordered left-to-right by pipeline with no frame overlap'
     run: 'blender --background --python tests/verify_addon.py'
-    expect: 'VERIFY: PASS node layout grid'
-    measured: 'VERIFY: PASS node layout grid; GRID_STEP=20, all nodes snapped, width >= 150'
+    expect: 'VERIFY: PASS frame order and no frame overlap'
+    measured: 'VERIFY: PASS frame order and no frame overlap; 8 frames strictly increasing, frame overlap count 0'
+    result: pass
+    source: 'F3'
+  - id: C7
+    assert: 'No node AABB overlap in any group'
+    run: 'blender --background --python tests/verify_addon.py'
+    expect: 'VERIFY: PASS no node overlap'
+    measured: 'VERIFY: PASS no node overlap; overlap_report empty across 8 groups'
+    result: pass
+    source: 'F3'
+  - id: C8
+    assert: 'Material is a dedicated subgroup'
+    run: 'blender --background --python tests/verify_addon.py'
+    expect: 'VERIFY: PASS dedicated material subgroup'
+    measured: 'VERIFY: PASS dedicated material subgroup; 子组 设置焊锡材质 with GeometryNodeSetMaterial, instance 7 wired from group input'
+    result: pass
+    source: 'F6'
+  - id: C9
+    assert: 'All links valid and climb Sample Position fed by vector Position'
+    run: 'blender --background --python tests/verify_addon.py'
+    expect: 'VERIFY: PASS all links valid / climb sample position vector'
+    measured: 'VERIFY: PASS all links valid; VERIFY: PASS climb sample position vector; 8 groups, invalid links 0'
     result: pass
     source: 'F7'
-  - id: C7
-    assert: 'Every node label fits inside its width (no truncation)'
-    run: 'blender --background --python tests/verify_addon.py'
-    expect: 'VERIFY: PASS full node labels'
-    measured: 'VERIFY: PASS full node labels; label_width(cap=False) <= node.width for all nodes'
-    result: pass
-    source: 'F7 F8'
-  - id: C8
-    assert: 'Six active real subgroups, per-node Chinese labels, direct curve voxel, backup soft tube'
-    run: 'blender --background --python tests/verify_addon.py'
-    expect: 'VERIFY: PASS real sub-groups / node labels / direct curve voxel / soft tube backup'
-    measured: 'VERIFY: PASS real sub-groups (6 active), node labels, direct curve voxel, soft tube backup'
-    result: pass
-    source: 'F10'
-  - id: C9
-    assert: 'Inline panel params and climb geometry response preserved'
-    run: 'blender --background --python tests/verify_addon.py'
-    expect: 'VERIFY: PASS inline panel params and climb response'
-    measured: 'VERIFY: PASS inline panel params; VERIFY: PASS climb response (0.1983, 0.2561)'
-    result: pass
-    source: 'F9 F10'
   - id: C10
+    assert: 'Node layout grid, full labels, real subgroups, backup tube, inline panel preserved'
+    run: 'blender --background --python tests/verify_addon.py'
+    expect: 'VERIFY: PASS ...'
+    measured: 'VERIFY: PASS node layout grid / full node labels / real sub-groups (7 active) / node labels / direct curve voxel / soft tube backup / inline panel params / reserved sub-groups'
+    result: pass
+    source: 'F7 F9'
+  - id: C11
     assert: 'Bead watertight single island, disjoint rejected, radius<=0 empty'
     run: 'python scripts/run_regression.py'
     expect: 'VERIFY: PASS ...'
-    measured: 'watertight single island base/shifted/tilted (0 open, 0 crowded, islands=1, all smooth); disjoint rejected; radius=0 empty; radius widens (0.1135, 0.2272)'
+    measured: 'watertight single island base/shifted/tilted (0 open, 0 crowded, islands=1, all smooth); disjoint rejected; radius=0 empty'
     result: pass
-    source: 'E1'
-  - id: C11
-    assert: 'Forbidden symbols (contact angle / internal cut) absent from addon source'
+    source: 'F8'
+  - id: C12
+    assert: 'Forbidden symbols absent from addon source'
     run: 'grep -rE "Contact Angle|接触角|GridBoolean|DIFFERENCE" addons/Blender_AutoSolder --include="*.py" || echo NO_FORBIDDEN_IN_ADDON'
     expect: 'NO_FORBIDDEN_IN_ADDON'
     measured: 'NO_FORBIDDEN_IN_ADDON'
     result: pass
-    source: 'C1'
-  - id: C12
+    source: 'F9'
+  - id: C13
     assert: 'Version 0.9.0, schema 7, PR11 open/unmerged with Why body and badge'
     run: 'grep + gh pr view 11'
     expect: 'version (0, 9, 0), schema 7, OPEN, body starts ## Why'
-    measured: 'version (0, 9, 0); SCHEMA_VERSION = 7; branch refactor/six-area-pipeline; PR11 OPEN/unmerged; pr-body starts ## Why with dsh badge'
+    measured: 'version (0,9,0); SCHEMA_VERSION=7; gh pr view 11: state=OPEN, closed=false, mergedAt=null, head=refactor/six-area-pipeline, base=fix-per-seam-wedge-fit; pr-body starts ## Why with dsh badge'
     result: pass
-    source: 'F10 C2 C3'
-  - id: C13
+    source: 'F9'
+  - id: C14
+    assert: 'Packaged zip builds at 0.9.0'
+    run: 'python scripts/package_addon.py'
+    expect: 'Blender_AutoSolder-0.9.0.zip'
+    measured: 'PACKAGE: dist/Blender_AutoSolder-0.9.0.zip root: Blender_AutoSolder files: 5 elapsed: 9.44s; installed zip exposes the solder operator'
+    result: pass
+    source: 'F9'
+  - id: C15
     assert: 'All temp artifacts confined to D:/dsh-tmp'
     run: 'grep -R "C:/" scripts/run_regression.py tests/verify_addon.py || echo NO_C_TEMP'
     expect: 'NO_C_TEMP'
     measured: 'NO_C_TEMP'
     result: pass
-    source: 'F11'
-  - id: C14
-    assert: 'Packaged zip builds at 0.9.0'
-    run: 'python scripts/package_addon.py'
-    expect: 'Blender_AutoSolder-0.9.0.zip'
-    measured: 'PACKAGE: dist/Blender_AutoSolder-0.9.0.zip root: Blender_AutoSolder files: 5 elapsed: 8.51s; installed zip exposes the solder operator'
-    result: pass
-    source: 'F10'
+    source: 'F9'
