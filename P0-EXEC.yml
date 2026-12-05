@@ -1,31 +1,66 @@
 version: 1
-summary: { total: 4, passed: 4, failed: 0 }
+summary: { total: 9, passed: 9, failed: 0 }
 checks:
   - id: C1
-    assert: 'Blender 5.3 regression suite passes'
-    run: 'python scripts/run_regression.py'
+    assert: 'Blender 5.3 full regression passes with temp on D'
+    run: 'export TEMP=D:/dsh-tmp TMP=D:/dsh-tmp TMPDIR=D:/dsh-tmp; python scripts/run_regression.py'
     expect: 'REGRESSION: ALL PASS'
-    measured: 'REGRESSION: ALL PASS in 5.76s'
+    measured: 'REGRESSION: ALL PASS in 25.92s'
     result: pass
-    source: 'F7 C4'
+    source: 'F9 C4'
   - id: C2
     assert: 'Blender 5.3 verify addon passes all checks'
     run: 'python scripts/run_regression.py (embeds verify_addon.py)'
     expect: 'VERIFY: ALL PASS'
-    measured: 'VERIFY: ALL PASS including per-point contact fit after move/rotate'
+    measured: 'VERIFY: ALL PASS including 6 watertight single-island scenarios and theta response'
     result: pass
-    source: 'F7 C3'
+    source: 'F8 F10'
   - id: C3
     assert: 'ruff check passes'
-    run: 'ruff check .'
+    run: 'python -m ruff check .'
     expect: 'All checks passed!'
     measured: 'All checks passed!'
     result: pass
     source: 'C1'
   - id: C4
     assert: 'compileall passes'
-    run: 'python -m compileall -q addons scripts tests'
+    run: 'python -m compileall -q addons tests scripts'
     expect: 'COMPILE_OK'
     measured: 'COMPILE_OK'
     result: pass
     source: 'C1'
+  - id: C5
+    assert: 'Three base/shifted/tilted scenarios are watertight'
+    run: 'python scripts/run_regression.py (watertight assertions)'
+    expect: '0 open edges, 0 non-manifold edges per scenario'
+    measured: '6/6 scenarios 0 open edges and 0 non-manifold edges'
+    result: pass
+    source: 'F10'
+  - id: C6
+    assert: 'Beads are single islands and do not penetrate either solid'
+    run: 'python scripts/run_regression.py (island and penetration assertions)'
+    expect: 'islands=1, deepest penetration >= -1e-3'
+    measured: '6/6 scenarios islands=1, deepest=0.0'
+    result: pass
+    source: 'F10'
+  - id: C7
+    assert: 'Bead contacts both walls in all scenarios'
+    run: 'python scripts/run_regression.py (near-wall assertions)'
+    expect: 'near_a>0 and near_b>0'
+    measured: '6/6 scenarios near_a>0 and near_b>0'
+    result: pass
+    source: 'F10'
+  - id: C8
+    assert: 'Contact angle changes the bead geometry'
+    run: 'python scripts/run_regression.py (angle response assertion)'
+    expect: 'narrow_faces != wide_faces'
+    measured: '15868 faces at 20 deg vs 10892 faces at 70 deg'
+    result: pass
+    source: 'F3'
+  - id: C9
+    assert: 'Non-positive radius no longer hangs and disjoint meshes produce no ring'
+    run: 'python scripts/run_regression.py (radius clamp and disjoint assertions)'
+    expect: 'radius<=0 returns quickly, disjoint meshes return CANCELLED'
+    measured: 'negative inputs 0.0587s with 0 verts; disjoint meshes produce no ring'
+    result: pass
+    source: 'F7 A2 A4'
