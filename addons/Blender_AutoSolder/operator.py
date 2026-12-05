@@ -102,8 +102,8 @@ class OBJECT_OT_solder_on_intersection(Operator):
         inputs = modifier.properties.inputs
         getattr(inputs, socket_identifier(group, "物体 A")).value = object_a
         getattr(inputs, socket_identifier(group, "物体 B")).value = object_b
-        getattr(inputs, socket_identifier(group, "半径")).value = self.radius
-        getattr(inputs, socket_identifier(group, "截面分段数")).value = self.resolution
+        getattr(inputs, socket_identifier(group, "半径")).value = max(0.0, self.radius)
+        getattr(inputs, socket_identifier(group, "截面分段数")).value = max(0, self.resolution)
         getattr(inputs, socket_identifier(group, "接触角")).value = self.contact_angle
         getattr(inputs, socket_identifier(group, "材质")).value = material
         result.update_tag()
