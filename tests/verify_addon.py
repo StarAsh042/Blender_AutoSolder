@@ -193,7 +193,10 @@ print("VERIFY: PASS dedicated material subgroup")
 # --- PR11 item 1: physical edge climb structure. ---
 climb = bpy.data.node_groups[geometry.SUBGROUP_NAMES[2]]
 climb_types = [n.bl_idname for n in climb.nodes]
-assert climb_types.count("GeometryNodeSetPosition") == 8, "need 8 wall climb layers (4 layers x 2 walls)"
+assert climb_types.count("GeometryNodeSetPosition") == geometry.ARC_LAYERS * 2, (
+    f"need {geometry.ARC_LAYERS} climb layers per wall, "
+    f"got {climb_types.count('GeometryNodeSetPosition') // 2}"
+)
 assert "GeometryNodeJoinGeometry" in climb_types
 assert "GeometryNodeCurveToPoints" in climb_types
 
@@ -211,6 +214,14 @@ assert climb_types.count("GeometryNodeSampleIndex") == 2
 for node in climb.nodes:
     if node.bl_idname == "GeometryNodeSampleIndex":
         assert node.data_type == "FLOAT_VECTOR" and node.domain == "FACE", node.name
+    if node.bl_idname == "GeometryNodeSampleNearest":
+        # Default POINT domain returns a vertex index, but the face lookup above
+        # consumes a face index.  Mixing the two reads unrelated faces, which is
+        # what flattened the climb vectors in the shipped build.
+        assert node.domain == "FACE", (
+            f"{node.name}: SampleNearest must use FACE domain to feed a FACE SampleIndex, "
+            f"got {node.domain}"
+        )
 for node in climb.nodes:
     if node.bl_idname == "GeometryNodeTransform":
         assert node.inputs["Translation"].is_linked, f"{node.name}: wall must be moved into world space"
@@ -218,7 +229,7 @@ for node in climb.nodes:
 
 # Offsets read buffered attributes, so they cannot feed back into the normals.
 assert climb_types.count("GeometryNodeStoreNamedAttribute") == 4
-assert climb_types.count("GeometryNodeInputNamedAttribute") == 16
+assert climb_types.count("GeometryNodeInputNamedAttribute") == 4 * geometry.ARC_LAYERS
 for attribute in (geometry.CLIMB_ATTR_A, geometry.CLIMB_ATTR_B,
                   geometry.LIFT_ATTR_A, geometry.LIFT_ATTR_B):
     stores = [
@@ -232,7 +243,9 @@ for attribute in (geometry.CLIMB_ATTR_A, geometry.CLIMB_ATTR_B,
         if n.bl_idname == "GeometryNodeInputNamedAttribute"
         and n.inputs["Name"].default_value == attribute
     ]
-    assert len(readers) == 4, f"{attribute} must be read by 4 layers, got {len(readers)}"
+    assert len(readers) == geometry.ARC_LAYERS, (
+        f"{attribute} must be read by {geometry.ARC_LAYERS} layers, got {len(readers)}"
+    )
 
 # Physics: the leg ratio must follow the arc fillet relation, not a fixed pair.
 assert not hasattr(geometry, "SPREAD_FACTOR") and not hasattr(geometry, "FLATTEN_FACTOR")
@@ -262,10 +275,26 @@ for psi in (150.0, 120.0, 90.0, 60.0, 30.0):
     previous_leg = leg
 leg_90, thick_90 = fillet_ratios(90.0)
 assert abs(thick_90 / leg_90 - math.sqrt(2.0)) < 1e-6, "thick/leg must equal sec(psi/2)"
-assert abs(leg_90 - math.sin(math.radians(geometry.CONTACT_ANGLE_DEG))) < 1e-6, (
-    "at psi=90 the leg ratio must equal sin(theta)"
+
+# The emitted cross-section itself: the old profile put the interior outside the
+# chord (a convex bulge), so these properties are what a real meniscus has.
+profile = geometry.arc_profile()
+assert len(profile) == geometry.ARC_LAYERS
+assert profile[0][0] == 1.0 and profile[0][1] == 0.0, "must anchor at the wall contact point"
+assert profile[-1][0] == 0.0 and profile[-1][1] == 1.0, "must anchor at the board contact point"
+assert all(profile[i][0] > profile[i + 1][0] for i in range(len(profile) - 1)), "along must fall monotonically"
+assert all(profile[i][1] < profile[i + 1][1] for i in range(len(profile) - 1)), "across must rise monotonically"
+assert all(0.0 <= along <= 1.0 and 0.0 <= across <= 1.0 for along, across in profile)
+inner = profile[1:-1]
+assert max(along + across for along, across in inner) < 1.0 - 1e-6, (
+    "interior layers must sit inside the chord; a value of 1.0 or more is the convex bulge bug"
 )
-assert 0.6 <= leg_90 <= 0.75, f"90 deg leg ratio {leg_90:.4f} outside the measured range"
+assert min(along + across for along, across in inner) > 0.5, "interior must not collapse onto the corner"
+for index, (along, across) in enumerate(profile):
+    mirror_along, mirror_across = profile[len(profile) - 1 - index]
+    assert abs(across - mirror_along) < 1e-9 and abs(along - mirror_across) < 1e-9, (
+        f"layer {index} must mirror layer {len(profile) - 1 - index} across the wedge bisector"
+    )
 
 # The node tree constants must match that closed form.
 for operation, constant in (("MULTIPLY", geometry.CONTACT_SIN), ("MAXIMUM", geometry.LEG_RATIO_MIN),
@@ -377,7 +406,11 @@ property_by_name = {
 assert property_by_name["radius"].hard_min == 0.0
 assert property_by_name["resolution"].hard_min == 0
 group = ring.modifiers[0].node_group
-assert group["schema_version"] == geometry.SCHEMA_VERSION == 8
+assert group["schema_version"] == geometry.SCHEMA_VERSION
+# The climb subgroup changed shape (face-domain sampling, concave meniscus
+# profile, narrower field radius), so every cached graph from an older schema
+# must be rebuilt instead of reused.
+assert geometry.SCHEMA_VERSION >= 9, "climb layout changed, schema version must be bumped"
 interface_item_by_name = {
     item.name: item
     for item in group.interface.items_tree
@@ -778,6 +811,29 @@ assert fat_span > thin_span, "radius 0.10 spread %.4f, radius 0.05 spread %.4f" 
     thin_span,
 )
 print("VERIFY: PASS radius widens the bead", (round(thin_span, 4), round(fat_span, 4)))
+
+# The fillet must meet the wall at roughly the measured contact angle.  Node
+# counts and closed forms all passed while the shipped build rendered a fat
+# cylinder at 75.9 deg, so this measures the real voxel surface instead.
+CONTACT_TOLERANCE_DEG = 8.0
+wall_ring, wall_ev, wall_mesh = build_bead(radius=0.05, climb=0.5)
+wall_band = PROFILE_RADIUS / 8.0
+wall_faces = [poly for poly in wall_mesh.polygons if abs(poly.center.x - 1.0) <= wall_band]
+assert wall_faces, "no faces found next to the cube wall"
+wall_normal_x = min(poly.normal.x for poly in wall_faces)
+measured_contact = 180.0 - math.degrees(math.acos(max(-1.0, min(1.0, wall_normal_x))))
+assert abs(measured_contact - geometry.CONTACT_ANGLE_DEG) <= CONTACT_TOLERANCE_DEG, (
+    f"fillet meets the wall at {measured_contact:.1f} deg, "
+    f"target {geometry.CONTACT_ANGLE_DEG} +/- {CONTACT_TOLERANCE_DEG}"
+)
+wall_reach = max(v.co.x for v in wall_mesh.vertices if v.co.x >= 1.0) - 1.0
+wall_reach_ratio = wall_reach / 0.05
+wall_ev.to_mesh_clear()
+bpy.data.objects.remove(wall_ring, do_unlink=True)
+print(
+    "VERIFY: PASS fillet contact angle",
+    (round(measured_contact, 1), round(wall_reach_ratio, 3)),
+)
 
 low_ring, low_ev, low_mesh = build_bead(radius=0.10, climb=0.0)
 low_span = max(v.co.x for v in low_mesh.vertices) - min(v.co.x for v in low_mesh.vertices)

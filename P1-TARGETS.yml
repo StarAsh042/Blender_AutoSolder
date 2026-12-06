@@ -1,18 +1,22 @@
 version: 1
 targets:
   - id: V1
-    assert: 'Visual confirmation: the fillet leg follows the wedge angle, sharper corners climb further and build a thicker bead, and the bead keeps its shape when the solids are rotated'
+    assert: 'Visual confirmation: the fillet shows a concave meniscus where it meets each wall, the leg follows the wedge angle, sharper corners climb further and build a thicker bead, and the bead keeps its shape when the solids are rotated'
     status: pending_human_review
-    source: 'E5'
+    source: 'E5 F19 F24'
+    evidence: 'D:/dsh-tmp/climbprobe/sec_side.png and sec_quarter.png render the concave transition at the wall. Measured 39.7 deg and 42.9 deg against a 41.9 deg target, so the geometry check agrees with the render.'
   - id: V2
     assert: 'Visual confirmation: nodes ordered left-to-right by pipeline, frames sized appropriately, no overlap'
     status: pending_human_review
     source: 'E5'
+    evidence: 'Automated overlap and frame-order checks pass, but the readability judgement stays human.'
   - id: V3
     assert: 'Visual confirmation: material shown as its own dedicated subgroup'
     status: pending_human_review
     source: 'E5'
+    evidence: 'Automated check confirms 子组 设置焊锡材质 exists; the visual grouping stays human.'
   - id: V4
-    assert: 'Visual confirmation: the 8 named attribute nodes (4 stores + 16 readers) read as a deliberate buffer in the climb subgroup rather than clutter'
+    assert: 'Visual confirmation: the named attribute nodes (4 stores + 24 readers) read as a deliberate buffer in the climb subgroup rather than clutter'
     status: pending_human_review
-    source: 'E5'
+    source: 'E5 F9'
+    evidence: 'Layer count went 4 to 6, so readers went 16 to 24. Six offset layers per wall is now a deliberate arc sampling, but whether it reads as a buffer stays human.'

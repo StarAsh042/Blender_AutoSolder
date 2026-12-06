@@ -16,7 +16,7 @@ SOCKET_RADIUS = "半径"
 SOCKET_RESOLUTION = "截面分段数"
 SOCKET_CLIMB = "爬锡强度"
 SOCKET_MATERIAL = "材质"
-SCHEMA_VERSION = 8
+SCHEMA_VERSION = 9
 DEFAULT_RADIUS = 0.05
 DEFAULT_RESOLUTION = 32
 DEFAULT_CLIMB = 0.5
@@ -50,6 +50,36 @@ MIN_VOXEL_SIZE = 1e-4
 # the sessile-drop method (250-310 C, argon).
 CONTACT_ANGLE_DEG = 41.9
 CONTACT_SIN = math.sin(math.radians(CONTACT_ANGLE_DEG))
+# The fillet cross-section is the arc that meets the wall at CONTACT_ANGLE_DEG.
+# Sampling that arc gives a concave meniscus; the previous h = sqrt(1-(1-t)^2)
+# profile described a convex bulge, so the emitted cloud had the wrong silhouette
+# no matter how the rest of the chain was tuned.
+ARC_LAYERS = 6
+# How far the meniscus sits inside the straight wedge, as a fraction of the
+# chord.  0 would be flat and convex, 0.5 is the straight wedge face.  A real
+# fillet is concave from both sides because the two contact angles bend the
+# surface toward the corner.
+MENISCUS_BOW = 0.22
+
+
+def arc_profile():
+    """Concave fillet cross-section as (along, across) fractions in 0..1.
+
+    The curve runs from the wall contact point (1.0, 0.0) to the board contact
+    point (0.0, 1.0) through the control point (w, w) with w = 0.5 - MENISCUS_BOW.
+    Both ends stay anchored and the interior lies inside the chord, which is the
+    concave meniscus a fillet actually has.  The old h = sqrt(1 - (1 - t)**2)
+    profile put the interior outside the chord, so it described a convex bulge.
+    """
+    control = 0.5 - MENISCUS_BOW
+    layers = []
+    for index in range(ARC_LAYERS):
+        s = index / (ARC_LAYERS - 1)
+        blend = 2.0 * s * (1.0 - s)
+        across = s * s + blend * control
+        along = (1.0 - s) * (1.0 - s) + blend * control
+        layers.append((round(along, 6), round(across, 6)))
+    return tuple(layers)
 # Per-point climb and thickness vectors are buffered as named attributes so the
 # offset layers cannot feed back into the normals they were derived from.
 CLIMB_ATTR_A = "climb_a"
@@ -61,6 +91,14 @@ LEG_RATIO_MAX = 3.0
 THICK_RATIO_MIN = 0.05
 THICK_RATIO_MAX = 2.0
 SIN_FLOOR = 1e-3
+# The climb subgroup emits a point cloud and the voxel step inflates every point
+# into a sphere.  Inflating by the full bead radius turned that cloud into one fat
+# cylinder, so the fillet silhouette never survived voxelisation.  The field
+# radius is the sphere that fills the gaps between neighbouring climb points, so
+# it must stay well below the bead radius, and the voxel grid is sized from the
+# field radius rather than the bead radius so each sphere stays resolved.
+FIELD_RATIO = 0.42
+VOXEL_PER_FIELD = 3.0
 
 # Deterministic node-graph layout: every node snaps to this grid so columns
 # and rows line up, and every label gets enough width to render in full.
@@ -369,6 +407,12 @@ def build_climb_subgroup():
     normal_b = label_node(nodes.new("GeometryNodeInputNormal"), "壁面 B 的表面法线")
     nearest_a = label_node(nodes.new("GeometryNodeSampleNearest"), "在壁面 A 上找到最近的面")
     nearest_b = label_node(nodes.new("GeometryNodeSampleNearest"), "在壁面 B 上找到最近的面")
+    # SampleNearest defaults to the POINT domain and returns a vertex index, but
+    # the SampleIndex nodes below read FACE data.  A vertex number fed into a face
+    # lookup reads whichever face happens to carry that number, so the climb
+    # vectors came from unrelated faces and stopped tracking the wedge.
+    nearest_a.domain = "FACE"
+    nearest_b.domain = "FACE"
     sample_a = label_node(nodes.new("GeometryNodeSampleIndex"), "按索引取壁面 A 的世界法线")
     sample_b = label_node(nodes.new("GeometryNodeSampleIndex"), "按索引取壁面 B 的世界法线")
     sample_position = label_node(nodes.new("GeometryNodeInputPosition"), "采样点位置（向量）")
@@ -445,9 +489,7 @@ def build_climb_subgroup():
         stores.append(store)
 
     layer_nodes = []
-    for weight in (-1.0, -0.5, 0.5, 1.0):
-        t_i = round((weight + 1.0) * 0.5, 6)
-        h_i = round(math.sqrt(max(0.0, 1.0 - (1.0 - t_i) ** 2)), 6)
+    for t_i, h_i in arc_profile():
         walls = []
         for tag, climb_attr, lift_attr in (
             ("A", CLIMB_ATTR_A, LIFT_ATTR_A), ("B", CLIMB_ATTR_B, LIFT_ATTR_B)
@@ -470,7 +512,7 @@ def build_climb_subgroup():
             walls.append((climb_read, lift_read, along, across, offset, set_pos))
         layer_nodes.append((walls,))
 
-    join = label_node(nodes.new("GeometryNodeJoinGeometry"), "合并中心与沿壁爬锡的八层点")
+    join = label_node(nodes.new("GeometryNodeJoinGeometry"), "合并中心与沿壁爬锡的十二层点")
 
     positions = [
         (info_a, *grid(0, 0)), (normal_a, *grid(0, 1)),
@@ -502,7 +544,7 @@ def build_climb_subgroup():
                 (along, *grid(2, row)), (across, *grid(3, row)),
                 (offset, *grid(4, row)), (set_pos, *grid(5, row)),
             ])
-    positions.append((join, *grid(0, 20)))
+    positions.append((join, *grid(0, 10 + len(layer_nodes) * 2 + 1)))
     for node, x, y in positions:
         place_node(node, frame, x, y)
     fit_frame(frame, nodes)
@@ -565,7 +607,7 @@ def build_climb_subgroup():
 def build_voxel_subgroup():
     inputs = (
         ("点", "NodeSocketGeometry", "爬锡子组输出的带截面扩展点几何。"),
-        ("半径", "NodeSocketFloat", "焊锡点半径与体素尺寸依据。"),
+        ("半径", "NodeSocketFloat", "焊锡半径，决定每个采样点的膨胀半径与体素尺寸。"),
     )
     outputs = (("几何", "NodeSocketGeometry", "由点直接生成的平滑光影体素网格。"),)
     group, node_in, node_out, frame = new_subgroup(SUBGROUP_NAMES[3], inputs, outputs, (0.28, 0.38, 0.44))
@@ -573,15 +615,24 @@ def build_voxel_subgroup():
     to_sdf = label_node(nodes.new("GeometryNodePointsToSDFGrid"), "把点直接转换为 SDF 体素网格")
     to_mesh = label_node(nodes.new("GeometryNodeGridToMesh"), "把 SDF 网格转为实体网格")
     smooth = label_node(nodes.new("GeometryNodeSetShadeSmooth"), "设置平滑光影")
-    voxel = label_node(nodes.new("ShaderNodeMath"), "按半径计算体素尺寸")
+    # PointsToSDFGrid inflates every point into a sphere.  Feeding it the bead
+    # radius made each sample a bead-radius ball, so the point cloud fused into one
+    # fat cylinder and the fillet silhouette was lost.  The inflation radius has to
+    # stay well below the bead radius: it only has to bridge the gap to the next
+    # sample point of the same layer.
+    field = label_node(nodes.new("ShaderNodeMath"), "按焊锡半径取点膨胀半径")
+    field.operation = "MULTIPLY"
+    field.inputs[1].default_value = FIELD_RATIO
+    voxel = label_node(nodes.new("ShaderNodeMath"), "按膨胀半径计算体素尺寸")
     voxel.operation = "DIVIDE"
-    voxel.inputs[1].default_value = VOXEL_PER_RADIUS
+    voxel.inputs[1].default_value = VOXEL_PER_FIELD
     minimum = label_node(nodes.new("ShaderNodeMath"), "限制最小体素尺寸防止退化")
     minimum.operation = "MAXIMUM"
     minimum.inputs[1].default_value = MIN_VOXEL_SIZE
     for node, x, y in (
         (to_sdf, *grid(0, 1)), (to_mesh, *grid(1, 1)),
-        (smooth, *grid(2, 1)), (voxel, *grid(0, 3)), (minimum, *grid(1, 3)),
+        (smooth, *grid(2, 1)), (field, *grid(0, 3)),
+        (voxel, *grid(1, 3)), (minimum, *grid(2, 3)),
     ):
         place_node(node, frame, x, y)
     fit_frame(frame, nodes)
@@ -589,8 +640,9 @@ def build_voxel_subgroup():
     to_mesh.inputs["Adaptivity"].default_value = 0.0
     smooth.inputs["Shade Smooth"].default_value = True
     links.new(node_in.outputs["点"], to_sdf.inputs["Points"])
-    links.new(node_in.outputs["半径"], to_sdf.inputs["Radius"])
-    links.new(node_in.outputs["半径"], voxel.inputs[0])
+    links.new(node_in.outputs["半径"], field.inputs[0])
+    links.new(field.outputs[0], to_sdf.inputs["Radius"])
+    links.new(field.outputs[0], voxel.inputs[0])
     links.new(voxel.outputs[0], minimum.inputs[0])
     links.new(minimum.outputs[0], to_sdf.inputs["Voxel Size"])
     links.new(to_sdf.outputs["SDF Grid"], to_mesh.inputs["Grid"])
