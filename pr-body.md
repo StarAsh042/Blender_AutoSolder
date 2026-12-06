@@ -18,13 +18,13 @@
 
 ## Verification
 
-- `python scripts/run_regression.py`: `REGRESSION: ALL PASS in 11.88s`，`REGRESSION: blender verification OK`，36 条 `VERIFY: PASS`，`VERIFY: ALL PASS`
+- `python scripts/run_regression.py`: `REGRESSION: ALL PASS in 10.14s`，`REGRESSION: blender verification OK`，36 条 `VERIFY: PASS`，`VERIFY: ALL PASS`
 - `python -m ruff check addons tests scripts`: `All checks passed!`
 - `python -m compileall -q addons tests scripts`: exit 0
-- 朝向适应性实测：`[('identity', (0.181, 1.888, 1.903)), ('rotZ37', (0.181, 1.888, 1.902)), ('rotX21', (0.18, 1.888, 1.904)), ('rotXYZ', (0.181, 1.889, 1.904))]`，最大偏差 0.002（阈值 3%），四种朝向均 0 边界边、0 非流形边、岛数 1
+- 朝向适应性实测：`[('identity', (0.174, 1.893, 1.891)), ('rotZ37', (0.174, 1.894, 1.891)), ('rotX21', (0.174, 1.893, 1.892)), ('rotXYZ', (0.174, 1.894, 1.891))]`，最大偏差 0.001（阈值 3%），四种朝向均 0 边界边、0 非流形边、岛数 1
 - 物理常量实测：`VERIFY: PASS physical edge climb structure (leg/R at 90 deg = 0.6678)`
-- 爬锡响应：`climb 0.0 → span 0.1984`，`climb 1.0 → span 0.4523 / 0.4918 / 0.5244`（多轮 2.28×–2.64×）
-- 水密单岛：`[(base,19512,1,105,154),(shifted,20130,1,121,160),(tilted,19346,1,88,159)]`
+- 爬锡响应：`climb 0.0 → span 0.1984`，`climb 1.0 → span 0.4983`（重复跑 0.4523 / 0.4918 / 0.5244（多轮 2.28×–2.64×）
+- 水密单岛：`[(base,19558,1,95,154),(shifted,18244,1,82,149),(tilted,19426,1,93,153)]`
 - 打包：`PACKAGE: dist/Blender_AutoSolder-0.9.1.zip`，安装后 `installed zip exposes the solder operator`
 - 禁止符号 grep：`NO_FORBIDDEN_IN_ADDON`
 

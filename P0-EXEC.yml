@@ -5,7 +5,7 @@ checks:
     assert: 'Blender 5.3 regression passes with temp on D'
     run: 'export TEMP=D:/dsh-tmp TMP=D:/dsh-tmp TMPDIR=D:/dsh-tmp; python scripts/run_regression.py'
     expect: 'REGRESSION: ALL PASS'
-    measured: 'REGRESSION: ALL PASS in 11.88s; REGRESSION: blender verification OK; VERIFY: ALL PASS; 36 VERIFY: PASS lines; climb response (0.1984, 0.4523)'
+    measured: 'REGRESSION: ALL PASS in 10.14s; REGRESSION: blender verification OK; VERIFY: ALL PASS; 36 VERIFY: PASS lines; climb response (0.1984, 0.4983)'
     result: pass
     source: 'F5 F8'
   - id: C2
@@ -33,7 +33,7 @@ checks:
     assert: 'Climb strength visibly widens the bead'
     run: 'blender --background --python tests/verify_addon.py'
     expect: 'VERIFY: PASS climb response'
-    measured: 'VERIFY: PASS climb response (0.1984, 0.4523) and (0.1983, 0.5244) across runs, span ratio 2.28x-2.64x'
+    measured: 'VERIFY: PASS climb response (0.1984, 0.4983); repeated runs gave 0.4523 / 0.4918 / 0.5244, span ratio 2.28x-2.64x'
     result: pass
     source: 'F5'
   - id: C6
@@ -75,7 +75,7 @@ checks:
     assert: 'Bead watertight single island, disjoint rejected, radius<=0 empty'
     run: 'python scripts/run_regression.py'
     expect: 'VERIFY: PASS ...'
-    measured: 'watertight single smooth voxel bead [(base,19512,1,105,154),(shifted,20130,1,121,160),(tilted,19346,1,88,159)]: 0 open edges, 0 crowded edges, islands=1, all smooth; disjoint rejected; radius=0 empty'
+    measured: 'watertight single smooth voxel bead [(base,19558,1,95,154),(shifted,18244,1,82,149),(tilted,19426,1,93,153)]: 0 open edges, 0 crowded edges, islands=1, all smooth; disjoint rejected; radius=0 empty'
     result: pass
     source: 'F8'
   - id: C12
@@ -89,7 +89,7 @@ checks:
     assert: 'Version 0.9.1, schema 8, PR11 open/unmerged with Why body and badge'
     run: 'grep version/schema + gh pr view 11 --json state,mergedAt,closed,baseRefName,headRefName'
     expect: 'version (0, 9, 1), schema 8, OPEN, mergedAt null, body starts ## Why'
-    measured: 'version (0,9,1); SCHEMA_VERSION=8; gh pr view 11: state=OPEN, closed=false, mergedAt=null, base=fix-per-seam-wedge-fit, head=refactor/six-area-pipeline; pr-body starts ## Why with dsh badge'
+    measured: 'version (0,9,1); SCHEMA_VERSION=8; gh api pulls/11: state=open, merged=false, merged_at=null, base=fix-per-seam-wedge-fit, head=refactor/six-area-pipeline, head sha 72ddf6b; body len 3269 starts ## Why with dsh badge; compare b974324...72ddf6b ahead_by=8 behind_by=0'
     result: pass
     source: 'F9'
   - id: C14
@@ -110,6 +110,6 @@ checks:
     assert: 'Rocking both solids by any world rotation leaves the bead identical in the pair frame'
     run: 'blender --background --python tests/verify_addon.py'
     expect: 'VERIFY: PASS climb adapts to face orientation'
-    measured: 'VERIFY: PASS climb adapts to face orientation [(identity,(0.181,1.888,1.903)),(rotZ37,(0.181,1.888,1.902)),(rotX21,(0.18,1.888,1.904)),(rotXYZ,(0.181,1.889,1.904))]; max axis deviation 0.002 vs the 3% tolerance; watertight and single island in every orientation'
+    measured: 'VERIFY: PASS climb adapts to face orientation [(identity,(0.174,1.893,1.891)),(rotZ37,(0.174,1.894,1.891)),(rotX21,(0.174,1.893,1.892)),(rotXYZ,(0.174,1.894,1.891))]; max axis deviation 0.001 vs the 3% tolerance; watertight and single island in every orientation'
     result: pass
     source: 'F10'
