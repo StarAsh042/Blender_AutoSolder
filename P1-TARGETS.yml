@@ -1,14 +1,18 @@
 version: 1
 targets:
   - id: V1
-    assert: 'Visual confirmation: solder bead edge visibly spreads outward, flattened, smooth transition to centre'
+    assert: 'Visual confirmation: the fillet leg follows the wedge angle, sharper corners climb further and build a thicker bead, and the bead keeps its shape when the solids are rotated'
     status: pending_human_review
-    source: 'E4'
+    source: 'E5'
   - id: V2
     assert: 'Visual confirmation: nodes ordered left-to-right by pipeline, frames sized appropriately, no overlap'
     status: pending_human_review
-    source: 'E4'
+    source: 'E5'
   - id: V3
     assert: 'Visual confirmation: material shown as its own dedicated subgroup'
     status: pending_human_review
-    source: 'E4'
+    source: 'E5'
+  - id: V4
+    assert: 'Visual confirmation: the 8 named attribute nodes (4 stores + 16 readers) read as a deliberate buffer in the climb subgroup rather than clutter'
+    status: pending_human_review
+    source: 'E5'

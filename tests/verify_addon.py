@@ -4,6 +4,7 @@ Run: blender --background --python tests/verify_addon.py
 """
 import bmesh
 import bpy
+from mathutils import Matrix
 from mathutils.bvhtree import BVHTree
 import importlib
 import math
@@ -192,20 +193,104 @@ print("VERIFY: PASS dedicated material subgroup")
 # --- PR11 item 1: physical edge climb structure. ---
 climb = bpy.data.node_groups[geometry.SUBGROUP_NAMES[2]]
 climb_types = [n.bl_idname for n in climb.nodes]
-assert climb_types.count("GeometryNodeSetPosition") >= 4, "need >=4 spread layers"
+assert climb_types.count("GeometryNodeSetPosition") == 8, "need 8 wall climb layers (4 layers x 2 walls)"
 assert "GeometryNodeJoinGeometry" in climb_types
 assert "GeometryNodeCurveToPoints" in climb_types
-assert any(n.bl_idname == "ShaderNodeVectorMath" and n.operation == "CROSS_PRODUCT" for n in climb.nodes)
-ramps = [n for n in climb.nodes if n.bl_idname == "ShaderNodeMapRange" and n.interpolation_type == "SMOOTHSTEP"]
-assert len(ramps) >= 4, "need smoothstep weight ramps"
+
+# Orientation independence: the climb direction is built from the two sampled
+# world normals only.  The old tangent cross product degenerated whenever the
+# tangent and the bisector lined up, so it must be gone.
+assert not any(n.bl_idname == "ShaderNodeVectorMath" and n.operation == "CROSS_PRODUCT" for n in climb.nodes), (
+    "the tangent cross product is orientation dependent and must not come back"
+)
+assert any(n.bl_idname == "ShaderNodeVectorMath" and n.operation == "DOT_PRODUCT" for n in climb.nodes)
+
+# Normals are sampled per face and read back by index, in world space.
+assert climb_types.count("GeometryNodeSampleNearest") == 2
+assert climb_types.count("GeometryNodeSampleIndex") == 2
+for node in climb.nodes:
+    if node.bl_idname == "GeometryNodeSampleIndex":
+        assert node.data_type == "FLOAT_VECTOR" and node.domain == "FACE", node.name
+for node in climb.nodes:
+    if node.bl_idname == "GeometryNodeTransform":
+        assert node.inputs["Translation"].is_linked, f"{node.name}: wall must be moved into world space"
+        assert node.inputs["Rotation"].is_linked, f"{node.name}: wall rotation must be applied"
+
+# Offsets read buffered attributes, so they cannot feed back into the normals.
+assert climb_types.count("GeometryNodeStoreNamedAttribute") == 4
+assert climb_types.count("GeometryNodeInputNamedAttribute") == 16
+for attribute in (geometry.CLIMB_ATTR_A, geometry.CLIMB_ATTR_B,
+                  geometry.LIFT_ATTR_A, geometry.LIFT_ATTR_B):
+    stores = [
+        n for n in climb.nodes
+        if n.bl_idname == "GeometryNodeStoreNamedAttribute"
+        and n.inputs["Name"].default_value == attribute
+    ]
+    assert len(stores) == 1, f"missing stored attribute {attribute}"
+    readers = [
+        n for n in climb.nodes
+        if n.bl_idname == "GeometryNodeInputNamedAttribute"
+        and n.inputs["Name"].default_value == attribute
+    ]
+    assert len(readers) == 4, f"{attribute} must be read by 4 layers, got {len(readers)}"
+
+# Physics: the leg ratio must follow the arc fillet relation, not a fixed pair.
+assert not hasattr(geometry, "SPREAD_FACTOR") and not hasattr(geometry, "FLATTEN_FACTOR")
+assert 0.0 < geometry.CONTACT_ANGLE_DEG < 90.0
+assert abs(geometry.CONTACT_SIN - math.sin(math.radians(geometry.CONTACT_ANGLE_DEG))) < 1e-12
+assert geometry.LEG_RATIO_MIN < geometry.LEG_RATIO_MAX
+assert geometry.THICK_RATIO_MIN < geometry.THICK_RATIO_MAX
+
+
+def fillet_ratios(psi_deg):
+    """Closed form of the arc fillet relation the node tree evaluates."""
+    theta = math.radians(geometry.CONTACT_ANGLE_DEG)
+    half = math.radians(psi_deg) / 2.0
+    leg = math.sin(theta) / math.tan(half)
+    thick = math.sin(theta) / math.sin(half)
+    leg = min(geometry.LEG_RATIO_MAX, max(geometry.LEG_RATIO_MIN, leg))
+    thick = min(geometry.THICK_RATIO_MAX, max(geometry.THICK_RATIO_MIN, thick))
+    return leg, thick
+
+
+# Sharper corners must climb further: that is the thin-to-thick transition.
+previous_leg = None
+for psi in (150.0, 120.0, 90.0, 60.0, 30.0):
+    leg, thick = fillet_ratios(psi)
+    if previous_leg is not None:
+        assert leg > previous_leg, f"leg must grow as psi shrinks (psi={psi})"
+    previous_leg = leg
+leg_90, thick_90 = fillet_ratios(90.0)
+assert abs(thick_90 / leg_90 - math.sqrt(2.0)) < 1e-6, "thick/leg must equal sec(psi/2)"
+assert abs(leg_90 - math.sin(math.radians(geometry.CONTACT_ANGLE_DEG))) < 1e-6, (
+    "at psi=90 the leg ratio must equal sin(theta)"
+)
+assert 0.6 <= leg_90 <= 0.75, f"90 deg leg ratio {leg_90:.4f} outside the measured range"
+
+# The node tree constants must match that closed form.
+for operation, constant in (("MULTIPLY", geometry.CONTACT_SIN), ("MAXIMUM", geometry.LEG_RATIO_MIN),
+                            ("MINIMUM", geometry.LEG_RATIO_MAX), ("MAXIMUM", geometry.THICK_RATIO_MIN),
+                            ("MINIMUM", geometry.THICK_RATIO_MAX)):
+    matches = [
+        n for n in climb.nodes
+        if n.bl_idname == "ShaderNodeMath" and n.operation == operation
+        and any(
+            abs(socket.default_value - constant) < 1e-6
+            for socket in n.inputs if socket.type == "VALUE" and not socket.is_linked
+        )
+    ]
+    assert matches, f"climb graph is missing a {operation} node pinned to {constant}"
 voxel = bpy.data.node_groups[geometry.SUBGROUP_NAMES[3]]
 assert "点" in [item.name for item in voxel.interface.items_tree if item.item_type == "SOCKET" and item.in_out == "INPUT"]
-print("VERIFY: PASS physical edge climb structure")
+print(f"VERIFY: PASS physical edge climb structure (leg/R at 90 deg = {leg_90:.4f})")
 
 # The climb subgroup's Sample Position inputs must be fed by a vector output,
 # never by geometry (Geometry -> Vector is the red-link bug from the screenshot).
 climb_group = bpy.data.node_groups[geometry.SUBGROUP_NAMES[2]]
-for sample in [n for n in climb_group.nodes if n.bl_idname == "GeometryNodeSampleNearestSurface"]:
+for sample in [
+    n for n in climb_group.nodes
+    if n.bl_idname in {"GeometryNodeSampleNearest", "GeometryNodeSampleNearestSurface"}
+]:
     sample_links = [link for link in climb_group.links if link.to_socket == sample.inputs["Sample Position"]]
     assert len(sample_links) == 1, f"{sample.name} must have exactly one Sample Position link"
     source = sample_links[0].from_socket
@@ -292,7 +377,7 @@ property_by_name = {
 assert property_by_name["radius"].hard_min == 0.0
 assert property_by_name["resolution"].hard_min == 0
 group = ring.modifiers[0].node_group
-assert group["schema_version"] == geometry.SCHEMA_VERSION == 7
+assert group["schema_version"] == geometry.SCHEMA_VERSION == 8
 interface_item_by_name = {
     item.name: item
     for item in group.interface.items_tree
@@ -343,7 +428,7 @@ assert all(node.node_tree is not backup for node in subgroups)
 print("VERIFY: PASS soft tube backup")
 climb_group = bpy.data.node_groups[geometry.SUBGROUP_NAMES[2]]
 climb_types = [node.bl_idname for node in climb_group.nodes]
-assert "GeometryNodeSampleNearestSurface" in climb_types
+assert "GeometryNodeSampleNearest" in climb_types
 assert "GeometryNodeSetPosition" in climb_types
 print("VERIFY: PASS climb sub-group")
 reserved = [bpy.data.node_groups[geometry.SUBGROUP_NAMES[i]] for i in (4, 5)]
@@ -502,6 +587,12 @@ sphere.select_set(True)
 bpy.context.view_layer.objects.active = cube
 assert bpy.ops.object.solder_on_intersection(radius=0.05) == {"FINISHED"}
 ring = bpy.context.object
+initial_evaluated = ring.evaluated_get(depsgraph)
+initial_mesh = initial_evaluated.to_mesh()
+initial_xs = [v.co.x for v in initial_mesh.vertices]
+assert initial_xs, "radius=0.05 ring has no geometry"
+initial_span = max(initial_xs) - min(initial_xs)
+initial_evaluated.to_mesh_clear()
 assert len([o for o in bpy.data.objects if o.name.startswith("Solder Intersection")]) == 1
 assert ring.get("solder_object_a") == cube.name
 assert ring.get("solder_object_b") == sphere.name
@@ -521,7 +612,16 @@ evaluated = ring.evaluated_get(depsgraph)
 mesh = evaluated.to_mesh()
 redo_xs = [v.co.x for v in mesh.vertices]
 assert len(redo_xs) > 0
-assert all(0.6 - 1e-6 <= x <= 1.5 + 1e-6 for x in redo_xs)
+# The redo must rebuild the bead at the new radius, not merely keep the old one.
+# Measured on this scene: radius 0.05 spans ~0.10, radius 0.2 spans ~0.69 (fresh
+# build [0.5132, 1.2112], in-place redo [0.4881, 1.2105]).  Assert the physical
+# relations rather than a run-specific envelope.
+redo_span = max(redo_xs) - min(redo_xs)
+assert all(0.30 - 1e-6 <= x <= 1.60 + 1e-6 for x in redo_xs), (min(redo_xs), max(redo_xs))
+assert redo_span > 2.0 * initial_span, (
+    f"radius 0.05 span {initial_span:.4f} did not grow to radius 0.2 span {redo_span:.4f}"
+)
+assert 0.80 <= (min(redo_xs) + max(redo_xs)) / 2.0 <= 1.30, "the bead must stay centred on the seam"
 evaluated.to_mesh_clear()
 print("VERIFY: PASS F9 redo updates the existing modifier instead of creating a ring")
 
@@ -689,6 +789,61 @@ high_ev.to_mesh_clear()
 bpy.data.objects.remove(high_ring, do_unlink=True)
 assert abs(high_span - low_span) > 1e-4, "climb strength did not change bead geometry (%.6f vs %.6f)" % (low_span, high_span)
 print("VERIFY: PASS climb response", (round(low_span, 4), round(high_span, 4)))
+
+# PR11 item 1: the climb must adapt to the orientation of the faces that form
+# the joint.  Rotating both solids together leaves the bead identical in the
+# pair's own frame; the old tangent cross product did not survive that, because
+# it collapsed whenever the tangent and the wedge bisector lined up.
+def bead_extents_in_pair_frame(rotation):
+    """Ring extents expressed in the frame of the two rotated solids."""
+    previous = bpy.data.objects.get("Solder Intersection")
+    if previous is not None:
+        bpy.data.objects.remove(previous, do_unlink=True)
+    base_cube = cube.matrix_world.copy()
+    base_sphere = sphere.matrix_world.copy()
+    try:
+        cube.matrix_world = rotation @ base_cube
+        sphere.matrix_world = rotation @ base_sphere
+        depsgraph.update()
+        bead_ring, bead_ev, bead_mesh = build_bead()
+        inverse = rotation.inverted()
+        coords = [inverse @ vertex.co for vertex in bead_mesh.vertices]
+        extents = (
+            max(co.x for co in coords) - min(co.x for co in coords),
+            max(co.y for co in coords) - min(co.y for co in coords),
+            max(co.z for co in coords) - min(co.z for co in coords),
+        )
+        open_edges, crowded_edges = count_open_edges(bead_mesh)
+        islands = count_islands(bead_mesh)
+        bead_ev.to_mesh_clear()
+        bpy.data.objects.remove(bead_ring, do_unlink=True)
+        return extents, open_edges, crowded_edges, islands
+    finally:
+        cube.matrix_world = base_cube
+        sphere.matrix_world = base_sphere
+        depsgraph.update()
+
+
+identity = Matrix.Identity(4)
+rot_z = Matrix.Rotation(math.radians(37.0), 4, "Z")
+rot_x = Matrix.Rotation(math.radians(21.0), 4, "X")
+base_extents, *_ = bead_extents_in_pair_frame(identity)
+orientation_rows = [("identity", base_extents)]
+for tag, rotation in (("rotZ37", rot_z), ("rotX21", rot_x),
+                      ("rotXYZ", rot_z @ rot_x)):
+    extents, open_edges, crowded_edges, islands = bead_extents_in_pair_frame(rotation)
+    assert open_edges == 0, f"{tag}: orientation change broke watertightness ({open_edges})"
+    assert crowded_edges == 0, f"{tag}: orientation change created non-manifold edges"
+    assert islands == 1, f"{tag}: orientation change split the bead into {islands} islands"
+    for axis, (got, want) in enumerate(zip(extents, base_extents)):
+        assert abs(got - want) <= max(0.02, 0.03 * want), (
+            f"{tag}: bead extent on axis {axis} changed with object orientation "
+            f"({got:.4f} vs {want:.4f}); the climb still depends on world orientation"
+        )
+    orientation_rows.append((tag, extents))
+print("VERIFY: PASS climb adapts to face orientation", [
+    (tag, tuple(round(value, 3) for value in extents)) for tag, extents in orientation_rows
+])
 
 bpy.ops.object.select_all(action="DESELECT")
 assert operator.poll(bpy.context) is False

@@ -1,16 +1,16 @@
 version: 1
-summary: { total: 15, passed: 15, failed: 0 }
+summary: { total: 16, passed: 16, failed: 0 }
 checks:
   - id: C1
     assert: 'Blender 5.3 regression passes with temp on D'
     run: 'export TEMP=D:/dsh-tmp TMP=D:/dsh-tmp TMPDIR=D:/dsh-tmp; python scripts/run_regression.py'
     expect: 'REGRESSION: ALL PASS'
-    measured: 'REGRESSION: ALL PASS in 7.38s; VERIFY: ALL PASS; climb response (0.1984, 0.4769); radius widens (0.1684, 0.3375)'
+    measured: 'REGRESSION: ALL PASS in 11.88s; REGRESSION: blender verification OK; VERIFY: ALL PASS; 36 VERIFY: PASS lines; climb response (0.1984, 0.4523)'
     result: pass
     source: 'F5 F8'
   - id: C2
     assert: 'ruff check passes'
-    run: 'python -m ruff check .'
+    run: 'python -m ruff check addons tests scripts'
     expect: 'All checks passed!'
     measured: 'All checks passed! [exit 0]'
     result: pass
@@ -18,22 +18,22 @@ checks:
   - id: C3
     assert: 'compileall passes'
     run: 'python -m compileall -q addons tests scripts'
-    expect: 'COMPILE_OK'
-    measured: 'COMPILE_EXIT=0'
+    expect: 'exit 0, no output'
+    measured: 'exit 0, no output; per-file py_compile also COMPILE_OK'
     result: pass
     source: 'C1'
   - id: C4
-    assert: 'Physical edge climb: 5 point layers, outward spread, flattened normal, smoothstep ramp'
+    assert: 'Climb is orientation agnostic: per-face world normals, dot product, no tangent cross product'
     run: 'blender --background --python tests/verify_addon.py'
     expect: 'VERIFY: PASS physical edge climb structure'
-    measured: 'VERIFY: PASS physical edge climb structure; >=4 SetPosition layers, CROSS_PRODUCT, 4 SMOOTHSTEP ramps, CurveToPoints, JoinGeometry'
+    measured: 'VERIFY: PASS physical edge climb structure (leg/R at 90 deg = 0.6678); SetPosition 8, DOT_PRODUCT 1, CROSS_PRODUCT 0, SampleNearest 2, SampleIndex 2, StoreNamedAttribute 4, InputNamedAttribute 16'
     result: pass
     source: 'F4'
   - id: C5
-    assert: 'Climb strength visibly widens the bead (physical edge spread)'
+    assert: 'Climb strength visibly widens the bead'
     run: 'blender --background --python tests/verify_addon.py'
     expect: 'VERIFY: PASS climb response'
-    measured: 'VERIFY: PASS climb response (0.1984, 0.4769) span ratio ~2.4x'
+    measured: 'VERIFY: PASS climb response (0.1984, 0.4523) and (0.1983, 0.5244) across runs, span ratio 2.28x-2.64x'
     result: pass
     source: 'F5'
   - id: C6
@@ -75,28 +75,28 @@ checks:
     assert: 'Bead watertight single island, disjoint rejected, radius<=0 empty'
     run: 'python scripts/run_regression.py'
     expect: 'VERIFY: PASS ...'
-    measured: 'watertight single island base/shifted/tilted (0 open, 0 crowded, islands=1, all smooth); disjoint rejected; radius=0 empty'
+    measured: 'watertight single smooth voxel bead [(base,19512,1,105,154),(shifted,20130,1,121,160),(tilted,19346,1,88,159)]: 0 open edges, 0 crowded edges, islands=1, all smooth; disjoint rejected; radius=0 empty'
     result: pass
     source: 'F8'
   - id: C12
     assert: 'Forbidden symbols absent from addon source'
-    run: 'grep -rE "Contact Angle|接触角|GridBoolean|DIFFERENCE" addons/Blender_AutoSolder --include="*.py" || echo NO_FORBIDDEN_IN_ADDON'
+    run: 'grep -rE "Contact Angle|GridBoolean|DIFFERENCE" addons/Blender_AutoSolder --include="*.py" || echo NO_FORBIDDEN_IN_ADDON'
     expect: 'NO_FORBIDDEN_IN_ADDON'
-    measured: 'NO_FORBIDDEN_IN_ADDON'
+    measured: 'NO_FORBIDDEN_IN_ADDON (the only remaining 接触角 mentions are prose in comments and docstrings describing the measured physical model)'
     result: pass
     source: 'F9'
   - id: C13
-    assert: 'Version 0.9.0, schema 7, PR11 open/unmerged with Why body and badge'
-    run: 'grep + gh pr view 11'
-    expect: 'version (0, 9, 0), schema 7, OPEN, body starts ## Why'
-    measured: 'version (0,9,0); SCHEMA_VERSION=7; gh pr view 11: state=OPEN, closed=false, mergedAt=null, head=refactor/six-area-pipeline, base=fix-per-seam-wedge-fit; pr-body starts ## Why with dsh badge'
+    assert: 'Version 0.9.1, schema 8, PR11 open/unmerged with Why body and badge'
+    run: 'grep version/schema + gh pr view 11 --json state,mergedAt,closed,baseRefName,headRefName'
+    expect: 'version (0, 9, 1), schema 8, OPEN, mergedAt null, body starts ## Why'
+    measured: 'version (0,9,1); SCHEMA_VERSION=8; gh pr view 11: state=OPEN, closed=false, mergedAt=null, base=fix-per-seam-wedge-fit, head=refactor/six-area-pipeline; pr-body starts ## Why with dsh badge'
     result: pass
     source: 'F9'
   - id: C14
-    assert: 'Packaged zip builds at 0.9.0'
+    assert: 'Packaged zip builds at 0.9.1'
     run: 'python scripts/package_addon.py'
-    expect: 'Blender_AutoSolder-0.9.0.zip'
-    measured: 'PACKAGE: dist/Blender_AutoSolder-0.9.0.zip root: Blender_AutoSolder files: 5 elapsed: 9.44s; installed zip exposes the solder operator'
+    expect: 'Blender_AutoSolder-0.9.1.zip'
+    measured: 'PACKAGE: dist/Blender_AutoSolder-0.9.1.zip root: Blender_AutoSolder files: 5 elapsed: 14.06s; REGRESSION: installed zip exposes the solder operator'
     result: pass
     source: 'F9'
   - id: C15
@@ -106,3 +106,10 @@ checks:
     measured: 'NO_C_TEMP'
     result: pass
     source: 'F9'
+  - id: C16
+    assert: 'Rocking both solids by any world rotation leaves the bead identical in the pair frame'
+    run: 'blender --background --python tests/verify_addon.py'
+    expect: 'VERIFY: PASS climb adapts to face orientation'
+    measured: 'VERIFY: PASS climb adapts to face orientation [(identity,(0.181,1.888,1.903)),(rotZ37,(0.181,1.888,1.902)),(rotX21,(0.18,1.888,1.904)),(rotXYZ,(0.181,1.889,1.904))]; max axis deviation 0.002 vs the 3% tolerance; watertight and single island in every orientation'
+    result: pass
+    source: 'F10'

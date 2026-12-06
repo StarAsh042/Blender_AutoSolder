@@ -1,28 +1,38 @@
 ## Why
 
-用户复核 PR11 后指出三点：边缘爬锡效果几乎没有，需按真实物理形态考虑体素与物体交界线往外扩展并稍微压扁边缘、边缘形变平滑过渡到焊锡中心；几何节点需按管线从左到右排序、组外框大小合适且节点无重叠；材质需单独设子组。本修订完成三项并加强验证，保持版本 0.9.0 且不合并。
+用户复核 PR11 后提出三项：(1) 修复爬锡适应物体各面朝向 —— 旧实现用切线与两壁法线之和做叉乘定方向，实测在 ψ=20/40/60/90/140 时该叉乘长度为 0，方向直接退化，因此焊锡无法随各面朝向正确爬锡；(2) 寻求更物理真实的爬锡厚薄比例过渡变化，并查网上真实数据 —— 旧实现用写死的铺展 0.6 / 压扁 0.35，腿长与二面角完全无关（实测 ψ=40/60/90/120/140 时 legA/R 恒为 1.118）；(3) 为本地未推送提交标题补中文描述，专业术语保留。本修订完成三项，版本升至 0.9.1、schema 8，PR11 保持不合并。
 
 ## What changed
 
-- 物理边缘爬锡：爬锡子组把清理后曲线采样为 320 点，输出 5 层截面点（中心 + 4 个对称偏移）。铺展方向 = 归一化(切线 × 归一化(两壁法线之和))，壁面法线分量按 0.35 压扁，铺展系数 0.6；每层权重用 SMOOTHSTEP 从中心 0.15 平滑增至边缘 1.0。体素子组改为直接接收点几何。实测 climb 响应 span 0.1984 → 0.4769（约 2.4×，旧版 0.1983 → 0.2561）。
-- 确定性布局：grid 列步 200→320、FRAME_STEP 320→400、入口/出口/开关错行。8 个 frame 从左到右严格排列，实测 frame 重叠 0、节点 AABB 重叠 0、非法连线 0。
-- 材质独立子组：新增「子组 设置焊锡材质」（内含 GeometryNodeSetMaterial），主图活动子组 6→7，材质由 group input 接入第 7 个实例，原内联 SetMaterial 移除。
-- 验证强化：新增 frame 顺序/无重叠、节点无重叠、材质子组、物理爬锡结构 4 条断言；全部原有断言保留并通过。
-- 版本 0.9.0、schema 7、材质名 Solder、对象名 Solder Intersection、六区管线与备用软管组均保持不变。
+- **爬锡适应各面朝向**：两壁法线改为「采样最近面（Sample Nearest）+ 按面索引取样（Sample Index, FLOAT_VECTOR/FACE）」逐面取世界法线（Object Info → Transform 应用 location/rotation/scale）。每面爬锡方向改为把另一壁法线投影到本壁：dir = normalize(n_other − (n_other·n_wall)·n_wall)。该式只依赖两个法线，任意二面角、任意物体朝向下都有定义，会退化的 CROSS_PRODUCT 已彻底删除（验证断言禁止其回归）。
+- **用实测数据驱动的厚薄过渡**：半径 R 的焊锡在夹角 ψ 的楔形中与两壁成接触角 θ 相切时是一条圆弧，圆心在角平分线上距角 R·sinθ/sin(ψ/2)，由此得到腿长与厚度
+  - leg / R = sinθ · cot(ψ/2)
+  - thick / R = sinθ / sin(ψ/2)，且 thick / leg = sec(ψ/2)
+
+  θ 取 SAC305 在铜上、250–310 ℃ 氩气、座滴法测得的最低接触角 **41.9°**（DOI 10.12739/nwsa.2017.12.4.2a0123）。ψ=90° 时 leg/R = sinθ = 0.6678、thick/R = 0.9445，比值恰为 √2。ψ 越小爬得越远、焊点越厚，ψ 越大几乎停止，形成真实的由薄到厚过渡。删除写死的 SPREAD_FACTOR=0.6 / FLATTEN_FACTOR=0.35，改为 CONTACT_ANGLE_DEG=41.9、LEG_RATIO_MIN/MAX=0.35/3.0、THICK_RATIO_MIN/MAX=0.05/2.0。交叉参考的实测数据还包括：活化助焊剂下 Sn-4.0Cu-0.5Ag 与 95Sn-5Sb 为 35°<θc<55°、60Sn-40Pb 为 20°–35°、96.5Sn3.5Ag 为 60°–75°；Sn-40Bi-10In 在 Cu/Ni 上为 24°/26°（https://doi.org/10.3390/met14090963）；IPC-A-610 采用比值判据（https://www.smtinsider.com/insights/ipc-a-610-smt-solder-joint-acceptance-criteria）。
+- **断开求值反馈**：每点爬锡向量与厚度向量先用 StoreNamedAttribute 缓冲为 4 组命名属性（climb_a/lift_a/climb_b/lift_b），8 层 SetPosition（4 层 × 2 面）只读属性，偏移不再回流进它自己依赖的法线采样，腿长不随求值顺序漂移。
+- **清理孤儿代码**：删除 geometry.py 中 return 之后的 28 行残留体素子组代码（上次改写遗留的死代码）。
+- **提交标题中文化**：本地 6 条未推送提交标题重写为中文，SDF、体素、SetPosition、schema 等专业术语保留。
+- **验证强化**：新增朝向适应性断言（整体旋转 identity/rotZ37/rotX21/rotXYZ，断言本体坐标系包围盒偏差 ≤3%、仍水密单岛）与结构断言（SetPosition 恰 8、禁止 CROSS_PRODUCT、DOT_PRODUCT 存在、两面各 2 个 SampleNearest + 2 个 SampleIndex、4 写入 + 16 读取、腿长比随 ψ 单调、常量与 closed form 一致）。
+- **保持不变**：材质名 Solder、对象名 Solder Intersection、六区管线、备用软管子组、「子组 设置焊锡材质」独立子组、确定性网格布局（frame 重叠 0、节点 AABB 重叠 0）、8 个子组、0 条非法连线。
 
 ## Verification
 
-- python scripts/run_regression.py: REGRESSION: ALL PASS
-- python -m ruff check .: All checks passed!
-- python -m compileall -q addons tests scripts: COMPILE_OK
-- Blender 5.3 端到端：VERIFY: ALL PASS（新增 PASS frame order and no frame overlap / no node overlap / dedicated material subgroup / physical edge climb structure；爬锡响应 0.1984 → 0.4769；水密单岛三种场景、相离拒绝、radius=0 空结果）
-- 禁止符号 grep：无匹配
-- 连线诊断：8 组、非法连线 0
+- `python scripts/run_regression.py`: `REGRESSION: ALL PASS in 11.88s`，`REGRESSION: blender verification OK`，36 条 `VERIFY: PASS`，`VERIFY: ALL PASS`
+- `python -m ruff check addons tests scripts`: `All checks passed!`
+- `python -m compileall -q addons tests scripts`: exit 0
+- 朝向适应性实测：`[('identity', (0.181, 1.888, 1.903)), ('rotZ37', (0.181, 1.888, 1.902)), ('rotX21', (0.18, 1.888, 1.904)), ('rotXYZ', (0.181, 1.889, 1.904))]`，最大偏差 0.002（阈值 3%），四种朝向均 0 边界边、0 非流形边、岛数 1
+- 物理常量实测：`VERIFY: PASS physical edge climb structure (leg/R at 90 deg = 0.6678)`
+- 爬锡响应：`climb 0.0 → span 0.1984`，`climb 1.0 → span 0.4523 / 0.4918 / 0.5244`（多轮 2.28×–2.64×）
+- 水密单岛：`[(base,19512,1,105,154),(shifted,20130,1,121,160),(tilted,19346,1,88,159)]`
+- 打包：`PACKAGE: dist/Blender_AutoSolder-0.9.1.zip`，安装后 `installed zip exposes the solder operator`
+- 禁止符号 grep：`NO_FORBIDDEN_IN_ADDON`
 
 ## Notes
 
-- 临时文件按要求放在 D:/dsh-tmp。
-- 本 PR 基于当前体素实现，base 为 fix-per-seam-wedge-fit；PR11 不合并。
-- EVIDENCE.md 记录实测；P0-EXEC.yml 记录验收结果；P1-TARGETS.yml 记录待人工视觉复核项。
+- 临时文件按要求放在 `D:/dsh-tmp`。
+- 本 PR base 为 `fix-per-seam-wedge-fit`，**PR11 不合并**。
+- `EVIDENCE.md` 记录 F1–F18 / C1–C5 / E1–E5 实测证据；`P0-EXEC.yml` 16 条验收全部 pass 并回填实测值；`P1-TARGETS.yml` 记录 4 项待人工视觉复核。
+- 已知限制不变：输入必须是闭合流形网格，单条交界线，半径沿整圈一致，不模拟热变形与表面张力流动。
 
 [![](https://img.shields.io/badge/powered_by-dsh-4D6BFE?style=flat-square&logo=deepseek&logoColor=white)](https://github.com/deepseek-ai/deepseek-harness)

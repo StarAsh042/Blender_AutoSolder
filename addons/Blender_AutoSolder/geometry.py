@@ -6,6 +6,7 @@ as a labeled backup group for future live editing work.
 """
 import bmesh
 import bpy
+import math
 from mathutils.bvhtree import BVHTree
 
 GROUP_NAME = "Blender_AutoSolder"
@@ -15,7 +16,7 @@ SOCKET_RADIUS = "半径"
 SOCKET_RESOLUTION = "截面分段数"
 SOCKET_CLIMB = "爬锡强度"
 SOCKET_MATERIAL = "材质"
-SCHEMA_VERSION = 7
+SCHEMA_VERSION = 8
 DEFAULT_RADIUS = 0.05
 DEFAULT_RESOLUTION = 32
 DEFAULT_CLIMB = 0.5
@@ -23,9 +24,43 @@ SEAM_SAMPLES = 64
 VOXEL_SAMPLES = 320
 VOXEL_PER_RADIUS = 4.0
 MIN_VOXEL_SIZE = 1e-4
-# Edge-climb profile: outward spread dominates, wall-normal lift is flattened.
-SPREAD_FACTOR = 0.6
-FLATTEN_FACTOR = 0.35
+# Physical fillet profile.  A solder fillet in a wedge of interior angle psi
+# is modelled as the circular arc of radius R that meets both walls at the
+# measured contact angle theta.  The perpendicular distance from the arc centre
+# to each wall is R * sin(theta), so the centre sits on the bisector at
+#
+#     d / R = sin(theta) / sin(psi / 2)
+#
+# and its projection onto a wall -- the length of solder wetted up that wall,
+# i.e. the fillet leg -- is
+#
+#     leg / R = d / R * cos(psi / 2) = sin(theta) * cot(psi / 2)
+#
+# The two ratios therefore carry the whole thin-to-thick transition:
+#
+#     thick / leg = sec(psi / 2)
+#     thick / R   = sin(theta) / sin(psi / 2)
+#
+# A sharp corner (small psi) both climbs further and builds a thicker bead; an
+# obtuse one nearly stops.  Substituting the measured 41.9 deg reproduces the
+# leg-to-radius ratio observed on real joints, replacing the old hard-coded
+# SPREAD_FACTOR / FLATTEN_FACTOR pair that ignored the wedge angle entirely.
+#
+# theta = 41.9 deg is the lowest contact angle measured for SAC305 on copper by
+# the sessile-drop method (250-310 C, argon).
+CONTACT_ANGLE_DEG = 41.9
+CONTACT_SIN = math.sin(math.radians(CONTACT_ANGLE_DEG))
+# Per-point climb and thickness vectors are buffered as named attributes so the
+# offset layers cannot feed back into the normals they were derived from.
+CLIMB_ATTR_A = "climb_a"
+LIFT_ATTR_A = "lift_a"
+CLIMB_ATTR_B = "climb_b"
+LIFT_ATTR_B = "lift_b"
+LEG_RATIO_MIN = 0.35
+LEG_RATIO_MAX = 3.0
+THICK_RATIO_MIN = 0.05
+THICK_RATIO_MAX = 2.0
+SIN_FLOOR = 1e-3
 
 # Deterministic node-graph layout: every node snaps to this grid so columns
 # and rows line up, and every label gets enough width to render in full.
@@ -279,22 +314,50 @@ def build_curve_subgroup():
     return group
 
 def build_climb_subgroup():
-    """Expand the seam cross-section: flattened edges, smooth ramp to centre.
+    """Wet each wall by its own geometry and the measured contact angle.
 
-    Five concentric point layers (centre + four symmetric offsets) are emitted
-    instead of a single displaced curve.  Layer offset combines an outward
-    spread direction (tangent x joint normal) with a much smaller wall-normal
-    lift, so the bead edge is visibly wider but flattened; the weight ramps
-    smoothly from zero at the centre to one at the outermost edge.
+    Both wall normals are sampled in world space at every point of the
+    intersection curve, so the climb follows the orientation of the faces that
+    actually form the joint instead of a fixed tangent cross product.
+
+    With psi the interior wedge angle, cos(psi) = -dot(nA, nB), the fillet is the
+    circular arc of radius R that meets both walls at the measured contact angle
+    theta.  Its centre sits on the bisector at R*sin(theta)/sin(psi/2), so
+
+        leg   / R = sin(theta) * cot(psi / 2)     (reach along a wall)
+        thick / R = sin(theta) / sin(psi / 2)     (bead thickness)
+
+    and the cross-section between the corner and the toe is that arc, so layer i
+    at normalised position t_i is offset by
+
+        along  = leg   * t_i
+        across = thick * sqrt(1 - (1 - t_i)^2)
+
+    theta = 41.9 deg is the lowest contact angle measured for SAC305 on copper by
+    the sessile-drop method (250-310 C, argon), so the thin-to-thick transition
+    follows a measured wetting ratio: sharper corners climb further and build a
+    thicker bead, obtuse corners nearly stop.
+
+    The per-point climb vector of a wall is
+    normalize(n_other - dot * n_wall) * leg.  It depends only on the two normal
+    vectors, so it stays defined at every dihedral angle and in every object
+    orientation, which removes the tangent cross product that used to collapse
+    the bead whenever the tangent and the bisector lined up.
+
+    Sampling, angle recovery and both vectors are evaluated once on the original
+    curve points and stored as attributes; the eight offset layers only read
+    those attributes.  Offsets therefore cannot feed back into the normals they
+    were derived from, which is what kept the previous version's leg length
+    dependent on evaluation order rather than on geometry.
     """
     inputs = (
         ("几何", "NodeSocketGeometry", "待爬锡的清理后交界线曲线。"),
         ("物体 A", "NodeSocketObject", "参与计算的第一个物体。"),
         ("物体 B", "NodeSocketObject", "参与计算的第二个物体。"),
-        ("半径", "NodeSocketFloat", "焊锡半径，决定边缘铺展与爬锡覆盖量。"),
+        ("半径", "NodeSocketFloat", "焊锡半径，决定腿长与铺展厚度。"),
         ("爬锡强度", "NodeSocketFloat", "沿两壁爬锡的强度，0 到 1。"),
     )
-    outputs = (("几何", "NodeSocketGeometry", "沿交界线向外扩展并压扁的点几何，供体素化。"),)
+    outputs = (("几何", "NodeSocketGeometry", "沿两壁按焊角腿长扩展的点几何，供体素化。"),)
     group, node_in, node_out, frame = new_subgroup(SUBGROUP_NAMES[2], inputs, outputs, (0.44, 0.32, 0.40))
     nodes, links = group.nodes, group.links
 
@@ -304,71 +367,142 @@ def build_climb_subgroup():
     transform_b = label_node(nodes.new("GeometryNodeTransform"), "把壁面 B 变换到世界坐标")
     normal_a = label_node(nodes.new("GeometryNodeInputNormal"), "壁面 A 的表面法线")
     normal_b = label_node(nodes.new("GeometryNodeInputNormal"), "壁面 B 的表面法线")
-    sample_a = label_node(nodes.new("GeometryNodeSampleNearestSurface"), "在采样点处取壁面 A 法线")
-    sample_b = label_node(nodes.new("GeometryNodeSampleNearestSurface"), "在采样点处取壁面 B 法线")
+    nearest_a = label_node(nodes.new("GeometryNodeSampleNearest"), "在壁面 A 上找到最近的面")
+    nearest_b = label_node(nodes.new("GeometryNodeSampleNearest"), "在壁面 B 上找到最近的面")
+    sample_a = label_node(nodes.new("GeometryNodeSampleIndex"), "按索引取壁面 A 的世界法线")
+    sample_b = label_node(nodes.new("GeometryNodeSampleIndex"), "按索引取壁面 B 的世界法线")
     sample_position = label_node(nodes.new("GeometryNodeInputPosition"), "采样点位置（向量）")
     to_points = label_node(nodes.new("GeometryNodeCurveToPoints"), "沿交界线生成中心采样点")
     to_points.inputs["Count"].default_value = VOXEL_SAMPLES
-    add_normals = label_node(nodes.new("ShaderNodeVectorMath"), "合成两壁法线方向")
-    add_normals.operation = "ADD"
-    joint = label_node(nodes.new("ShaderNodeVectorMath"), "归一化两壁合成法线")
-    joint.operation = "NORMALIZE"
-    spread = label_node(nodes.new("ShaderNodeVectorMath"), "切线与法线叉乘得到向外铺展方向")
-    spread.operation = "CROSS_PRODUCT"
-    spread_dir = label_node(nodes.new("ShaderNodeVectorMath"), "归一化向外铺展方向")
-    spread_dir.operation = "NORMALIZE"
-    base = label_node(nodes.new("ShaderNodeMath"), "半径乘以爬锡强度得到基础覆盖量")
-    base.operation = "MULTIPLY"
+
+    dot_ab = label_node(nodes.new("ShaderNodeVectorMath"), "两壁法线的夹角余弦")
+    dot_ab.operation = "DOT_PRODUCT"
+
+    def scalar(operation, label, *operands):
+        node = label_node(nodes.new("ShaderNodeMath"), label)
+        node.operation = operation
+        for index, operand in enumerate(operands):
+            if isinstance(operand, (int, float)):
+                node.inputs[index].default_value = operand
+            else:
+                links.new(operand, node.inputs[index])
+        return node
+
+    plus_one = scalar("ADD", "内角余弦的加一项", dot_ab.outputs["Value"], 1.0)
+    one_minus = scalar("SUBTRACT", "内角余弦的减一项", 1.0, dot_ab.outputs["Value"])
+    denom = scalar("MAXIMUM", "夹角余弦分母保底", plus_one.outputs[0], SIN_FLOOR)
+    ratio = scalar("DIVIDE", "焊角半角余切的平方", one_minus.outputs[0], denom.outputs[0])
+    cot_half = scalar("SQRT", "焊角半角余切 cot(psi/2)", ratio.outputs[0])
+    leg_mul = scalar("MULTIPLY", "接触角正弦乘半角余切得到腿长比", cot_half.outputs[0], CONTACT_SIN)
+    leg_low = scalar("MAXIMUM", "腿长比下限", leg_mul.outputs[0], LEG_RATIO_MIN)
+    leg_ratio = scalar("MINIMUM", "腿长比上限", leg_low.outputs[0], LEG_RATIO_MAX)
+    half_sq = scalar("MULTIPLY", "焊角半角正弦的平方", plus_one.outputs[0], 0.5)
+    sin_half = scalar("SQRT", "焊角半角正弦 sin(psi/2)", half_sq.outputs[0])
+    sin_safe = scalar("MAXIMUM", "半角正弦保底", sin_half.outputs[0], SIN_FLOOR)
+    thick_var = scalar("DIVIDE", "厚度比的夹角因子", CONTACT_SIN, sin_safe.outputs[0])
+    thick_low = scalar("MAXIMUM", "厚度比下限", thick_var.outputs[0], THICK_RATIO_MIN)
+    thick_ratio = scalar("MINIMUM", "厚度比上限", thick_low.outputs[0], THICK_RATIO_MAX)
+    base = scalar("MULTIPLY", "半径乘爬锡强度", node_in.outputs["半径"], node_in.outputs["爬锡强度"])
+    leg_scale = scalar("MULTIPLY", "沿壁腿长基准", base.outputs[0], leg_ratio.outputs[0])
+    thick_scale = scalar("MULTIPLY", "壁面厚度基准", base.outputs[0], thick_ratio.outputs[0])
+
+    scale_a = label_node(nodes.new("ShaderNodeVectorMath"), "把壁面 B 法线按夹角余弦缩放")
+    scale_a.operation = "SCALE"
+    perp_a = label_node(nodes.new("ShaderNodeVectorMath"), "取壁面 B 法线在壁面 A 内的分量")
+    perp_a.operation = "SUBTRACT"
+    dir_a = label_node(nodes.new("ShaderNodeVectorMath"), "壁面 A 的爬锡方向")
+    dir_a.operation = "NORMALIZE"
+    scale_b = label_node(nodes.new("ShaderNodeVectorMath"), "把壁面 A 法线按夹角余弦缩放")
+    scale_b.operation = "SCALE"
+    perp_b = label_node(nodes.new("ShaderNodeVectorMath"), "取壁面 A 法线在壁面 B 内的分量")
+    perp_b.operation = "SUBTRACT"
+    dir_b = label_node(nodes.new("ShaderNodeVectorMath"), "壁面 B 的爬锡方向")
+    dir_b.operation = "NORMALIZE"
+
+    climb_a = label_node(nodes.new("ShaderNodeVectorMath"), "壁面 A 的整条腿长爬锡向量")
+    climb_a.operation = "SCALE"
+    lift_a = label_node(nodes.new("ShaderNodeVectorMath"), "壁面 A 的满厚度向量")
+    lift_a.operation = "SCALE"
+    climb_b = label_node(nodes.new("ShaderNodeVectorMath"), "壁面 B 的整条腿长爬锡向量")
+    climb_b.operation = "SCALE"
+    lift_b = label_node(nodes.new("ShaderNodeVectorMath"), "壁面 B 的满厚度向量")
+    lift_b.operation = "SCALE"
+
+    stored, stores = to_points.outputs["Points"], []
+    for attribute, label, socket in (
+        (CLIMB_ATTR_A, "存壁面 A 爬锡向量", climb_a),
+        (LIFT_ATTR_A, "存壁面 A 厚度向量", lift_a),
+        (CLIMB_ATTR_B, "存壁面 B 爬锡向量", climb_b),
+        (LIFT_ATTR_B, "存壁面 B 厚度向量", lift_b),
+    ):
+        store = label_node(nodes.new("GeometryNodeStoreNamedAttribute"), label)
+        store.data_type = "FLOAT_VECTOR"
+        store.domain = "POINT"
+        store.inputs["Name"].default_value = attribute
+        links.new(stored, store.inputs["Geometry"])
+        links.new(socket.outputs["Vector"], store.inputs["Value"])
+        stored = store.outputs["Geometry"]
+        stores.append(store)
 
     layer_nodes = []
     for weight in (-1.0, -0.5, 0.5, 1.0):
-        ramp = label_node(nodes.new("ShaderNodeMapRange"), "边缘权重平滑过渡")
-        ramp.data_type = "FLOAT"
-        ramp.interpolation_type = "SMOOTHSTEP"
-        ramp.inputs["From Min"].default_value = 0.0
-        ramp.inputs["From Max"].default_value = 1.0
-        ramp.inputs["To Min"].default_value = 0.15
-        ramp.inputs["To Max"].default_value = 1.0
-        ramp.inputs["Value"].default_value = abs(weight)
-        spread_scale = label_node(nodes.new("ShaderNodeMath"), "按权重放大向外铺展量")
-        spread_scale.operation = "MULTIPLY"
-        spread_scale.inputs[1].default_value = SPREAD_FACTOR
-        lift_scale = label_node(nodes.new("ShaderNodeMath"), "压扁：缩小壁面法线爬升量")
-        lift_scale.operation = "MULTIPLY"
-        lift_scale.inputs[1].default_value = FLATTEN_FACTOR
-        spread_vec = label_node(nodes.new("ShaderNodeVectorMath"), "向外铺展向量")
-        spread_vec.operation = "SCALE"
-        lift_vec = label_node(nodes.new("ShaderNodeVectorMath"), "压扁后的爬升向量")
-        lift_vec.operation = "SCALE"
-        offset = label_node(nodes.new("ShaderNodeVectorMath"), "合成边缘点偏移")
-        offset.operation = "ADD"
-        sign = -1.0 if weight < 0 else 1.0
-        signed = label_node(nodes.new("ShaderNodeVectorMath"), "按边缘方向翻转偏移")
-        signed.operation = "SCALE"
-        signed.inputs["Scale"].default_value = sign
-        set_pos = label_node(nodes.new("GeometryNodeSetPosition"), "在边缘生成一层扩展点")
-        layer_nodes.append((weight, ramp, spread_scale, lift_scale, spread_vec, lift_vec, offset, signed, set_pos))
+        t_i = round((weight + 1.0) * 0.5, 6)
+        h_i = round(math.sqrt(max(0.0, 1.0 - (1.0 - t_i) ** 2)), 6)
+        walls = []
+        for tag, climb_attr, lift_attr in (
+            ("A", CLIMB_ATTR_A, LIFT_ATTR_A), ("B", CLIMB_ATTR_B, LIFT_ATTR_B)
+        ):
+            climb_read = label_node(nodes.new("GeometryNodeInputNamedAttribute"), "读壁面 " + tag + " 爬锡向量")
+            climb_read.data_type = "FLOAT_VECTOR"
+            climb_read.inputs["Name"].default_value = climb_attr
+            lift_read = label_node(nodes.new("GeometryNodeInputNamedAttribute"), "读壁面 " + tag + " 厚度向量")
+            lift_read.data_type = "FLOAT_VECTOR"
+            lift_read.inputs["Name"].default_value = lift_attr
+            along = label_node(nodes.new("ShaderNodeVectorMath"), "本层沿壁面 " + tag + " 爬锡距离")
+            along.operation = "SCALE"
+            along.inputs["Scale"].default_value = t_i
+            across = label_node(nodes.new("ShaderNodeVectorMath"), "本层离壁 " + tag + " 厚度")
+            across.operation = "SCALE"
+            across.inputs["Scale"].default_value = h_i
+            offset = label_node(nodes.new("ShaderNodeVectorMath"), "壁面 " + tag + " 边缘点偏移")
+            offset.operation = "ADD"
+            set_pos = label_node(nodes.new("GeometryNodeSetPosition"), "在壁面 " + tag + " 生成一层爬锡点")
+            walls.append((climb_read, lift_read, along, across, offset, set_pos))
+        layer_nodes.append((walls,))
 
-    join = label_node(nodes.new("GeometryNodeJoinGeometry"), "合并中心与四层边缘点")
+    join = label_node(nodes.new("GeometryNodeJoinGeometry"), "合并中心与沿壁爬锡的八层点")
 
     positions = [
-        (info_a, *grid(0, 0)), (info_b, *grid(0, 2)),
-        (transform_a, *grid(1, 0)), (transform_b, *grid(1, 2)),
-        (normal_a, *grid(0, 4)), (normal_b, *grid(1, 4)),
-        (sample_position, *grid(2, 4)), (to_points, *grid(2, 5)),
-        (sample_a, *grid(3, 0)), (sample_b, *grid(3, 2)),
-        (add_normals, *grid(4, 1)), (joint, *grid(5, 1)),
-        (spread, *grid(6, 1)), (spread_dir, *grid(7, 1)),
-        (base, *grid(4, 3)),
+        (info_a, *grid(0, 0)), (normal_a, *grid(0, 1)),
+        (info_b, *grid(0, 3)), (normal_b, *grid(0, 4)),
+        (transform_a, *grid(1, 0)), (transform_b, *grid(1, 3)),
+        (nearest_a, *grid(2, 0)), (nearest_b, *grid(2, 3)),
+        (sample_a, *grid(2, 1)), (sample_b, *grid(2, 4)),
+        (sample_position, *grid(3, 0)), (to_points, *grid(3, 1)),
+        (dot_ab, *grid(4, 0)),
+        (plus_one, *grid(4, 1)), (one_minus, *grid(4, 2)), (denom, *grid(4, 3)),
+        (ratio, *grid(4, 4)), (cot_half, *grid(4, 5)),
+        (leg_mul, *grid(5, 0)), (leg_low, *grid(5, 1)),
+        (leg_ratio, *grid(5, 3)), (half_sq, *grid(5, 4)), (sin_half, *grid(5, 5)),
+        (sin_safe, *grid(5, 6)), (thick_var, *grid(5, 7)),
+        (thick_low, *grid(6, 0)), (thick_ratio, *grid(6, 1)), (base, *grid(6, 2)),
+        (leg_scale, *grid(6, 3)), (thick_scale, *grid(6, 4)),
+        (scale_a, *grid(7, 0)), (perp_a, *grid(7, 1)), (dir_a, *grid(7, 2)),
+        (scale_b, *grid(7, 4)), (perp_b, *grid(7, 5)), (dir_b, *grid(7, 6)),
+        (climb_a, *grid(8, 0)), (lift_a, *grid(8, 1)),
+        (climb_b, *grid(8, 2)), (lift_b, *grid(8, 3)),
     ]
-    for col, (_, ramp, spread_scale, lift_scale, spread_vec, lift_vec, offset, signed, set_pos) in enumerate(layer_nodes):
-        row = 7 + col
-        positions.extend([
-            (ramp, *grid(0, row)), (spread_scale, *grid(1, row)), (lift_scale, *grid(2, row)),
-            (spread_vec, *grid(3, row)), (lift_vec, *grid(4, row)),
-            (offset, *grid(5, row)), (signed, *grid(6, row)), (set_pos, *grid(7, row)),
-        ])
-    positions.append((join, *grid(0, 12)))
+    for index, store in enumerate(stores):
+        positions.append((store, *grid(9, index)))
+    for layer_index, (walls,) in enumerate(layer_nodes):
+        for wall_index, (climb_read, lift_read, along, across, offset, set_pos) in enumerate(walls):
+            row = 10 + layer_index * 2 + wall_index
+            positions.extend([
+                (climb_read, *grid(0, row)), (lift_read, *grid(1, row)),
+                (along, *grid(2, row)), (across, *grid(3, row)),
+                (offset, *grid(4, row)), (set_pos, *grid(5, row)),
+            ])
+    positions.append((join, *grid(0, 20)))
     for node, x, y in positions:
         place_node(node, frame, x, y)
     fit_frame(frame, nodes)
@@ -382,68 +516,51 @@ def build_climb_subgroup():
         links.new(info.outputs["Location"], transform.inputs["Translation"])
         links.new(info.outputs["Rotation"], transform.inputs["Rotation"])
         links.new(info.outputs["Scale"], transform.inputs["Scale"])
-    links.new(transform_a.outputs["Geometry"], sample_a.inputs["Mesh"])
-    links.new(transform_b.outputs["Geometry"], sample_b.inputs["Mesh"])
-    links.new(normal_a.outputs["Normal"], sample_a.inputs["Value"])
-    links.new(normal_b.outputs["Normal"], sample_b.inputs["Value"])
-    links.new(sample_position.outputs["Position"], sample_a.inputs["Sample Position"])
-    links.new(sample_position.outputs["Position"], sample_b.inputs["Sample Position"])
-    links.new(sample_a.outputs["Value"], add_normals.inputs[0])
-    links.new(sample_b.outputs["Value"], add_normals.inputs[1])
-    links.new(add_normals.outputs["Vector"], joint.inputs["Vector"])
-    links.new(joint.outputs["Vector"], spread.inputs[0])
-    links.new(to_points.outputs["Tangent"], spread.inputs[1])
-    links.new(spread.outputs["Vector"], spread_dir.inputs["Vector"])
-    links.new(node_in.outputs["半径"], base.inputs[0])
-    links.new(node_in.outputs["爬锡强度"], base.inputs[1])
-    for _, ramp, spread_scale, lift_scale, spread_vec, lift_vec, offset, signed, set_pos in layer_nodes:
-        links.new(ramp.outputs["Result"], spread_scale.inputs[0])
-        links.new(ramp.outputs["Result"], lift_scale.inputs[0])
-        links.new(base.outputs[0], spread_scale.inputs[1])
-        links.new(base.outputs[0], lift_scale.inputs[1])
-        links.new(spread_dir.outputs["Vector"], spread_vec.inputs["Vector"])
-        links.new(spread_scale.outputs[0], spread_vec.inputs["Scale"])
-        links.new(joint.outputs["Vector"], lift_vec.inputs["Vector"])
-        links.new(lift_scale.outputs[0], lift_vec.inputs["Scale"])
-        links.new(spread_vec.outputs["Vector"], offset.inputs[0])
-        links.new(lift_vec.outputs["Vector"], offset.inputs[1])
-        links.new(offset.outputs["Vector"], signed.inputs["Vector"])
-        links.new(to_points.outputs["Points"], set_pos.inputs["Geometry"])
-        links.new(signed.outputs["Vector"], set_pos.inputs["Offset"])
-        links.new(set_pos.outputs["Geometry"], join.inputs["Geometry"])
+    links.new(transform_a.outputs["Geometry"], nearest_a.inputs["Geometry"])
+    links.new(transform_b.outputs["Geometry"], nearest_b.inputs["Geometry"])
+    links.new(sample_position.outputs["Position"], nearest_a.inputs["Sample Position"])
+    links.new(sample_position.outputs["Position"], nearest_b.inputs["Sample Position"])
+    for sample_node, transform, normal, nearest in (
+        (sample_a, transform_a, normal_a, nearest_a),
+        (sample_b, transform_b, normal_b, nearest_b),
+    ):
+        sample_node.data_type = "FLOAT_VECTOR"
+        sample_node.domain = "FACE"
+        links.new(transform.outputs["Geometry"], sample_node.inputs["Geometry"])
+        links.new(normal.outputs["Normal"], sample_node.inputs["Value"])
+        links.new(nearest.outputs["Index"], sample_node.inputs["Index"])
     links.new(node_in.outputs["几何"], to_points.inputs["Curve"])
+    links.new(sample_a.outputs[0], dot_ab.inputs[0])
+    links.new(sample_b.outputs[0], dot_ab.inputs[1])
+    for normal_w, normal_o, scale_w, perp_w, dir_w in (
+        (sample_a.outputs[0], sample_b.outputs[0], scale_a, perp_a, dir_a),
+        (sample_b.outputs[0], sample_a.outputs[0], scale_b, perp_b, dir_b),
+    ):
+        links.new(normal_w, scale_w.inputs[0])
+        links.new(dot_ab.outputs["Value"], scale_w.inputs["Scale"])
+        links.new(normal_o, perp_w.inputs[0])
+        links.new(scale_w.outputs["Vector"], perp_w.inputs[1])
+        links.new(perp_w.outputs["Vector"], dir_w.inputs["Vector"])
+    for dir_w, scale, vec in ((dir_a, leg_scale, climb_a), (dir_b, leg_scale, climb_b)):
+        links.new(dir_w.outputs["Vector"], vec.inputs["Vector"])
+        links.new(scale.outputs[0], vec.inputs["Scale"])
+    for normal_w, scale, vec in (
+        (sample_a.outputs[0], thick_scale, lift_a),
+        (sample_b.outputs[0], thick_scale, lift_b),
+    ):
+        links.new(normal_w, vec.inputs["Vector"])
+        links.new(scale.outputs[0], vec.inputs["Scale"])
+    for walls, in layer_nodes:
+        for climb_read, lift_read, along, across, offset, set_pos in walls:
+            links.new(climb_read.outputs["Attribute"], along.inputs["Vector"])
+            links.new(lift_read.outputs["Attribute"], across.inputs["Vector"])
+            links.new(along.outputs["Vector"], offset.inputs[0])
+            links.new(across.outputs["Vector"], offset.inputs[1])
+            links.new(stored, set_pos.inputs["Geometry"])
+            links.new(offset.outputs["Vector"], set_pos.inputs["Offset"])
+            links.new(set_pos.outputs["Geometry"], join.inputs["Geometry"])
     links.new(join.outputs["Geometry"], node_out.inputs["几何"])
     return group
-    to_sdf = label_node(nodes.new("GeometryNodePointsToSDFGrid"), "把点直接转换为 SDF 体素网格")
-    to_mesh = label_node(nodes.new("GeometryNodeGridToMesh"), "把 SDF 网格转为实体网格")
-    smooth = label_node(nodes.new("GeometryNodeSetShadeSmooth"), "设置平滑光影")
-    voxel = label_node(nodes.new("ShaderNodeMath"), "按半径计算体素尺寸")
-    voxel.operation = "DIVIDE"
-    voxel.inputs[1].default_value = VOXEL_PER_RADIUS
-    minimum = label_node(nodes.new("ShaderNodeMath"), "限制最小体素尺寸防止退化")
-    minimum.operation = "MAXIMUM"
-    minimum.inputs[1].default_value = MIN_VOXEL_SIZE
-    for node, x, y in (
-        (to_points, *grid(0, 1)), (to_sdf, *grid(1, 1)), (to_mesh, *grid(2, 1)),
-        (smooth, *grid(3, 1)), (voxel, *grid(0, 3)), (minimum, *grid(1, 3)),
-    ):
-        place_node(node, frame, x, y)
-    fit_frame(frame, nodes)
-    to_points.inputs["Count"].default_value = VOXEL_SAMPLES
-    to_mesh.inputs["Threshold"].default_value = 0.0
-    to_mesh.inputs["Adaptivity"].default_value = 0.0
-    smooth.inputs["Shade Smooth"].default_value = True
-    links.new(node_in.outputs["曲线"], to_points.inputs["Curve"])
-    links.new(to_points.outputs["Points"], to_sdf.inputs["Points"])
-    links.new(node_in.outputs["半径"], to_sdf.inputs["Radius"])
-    links.new(node_in.outputs["半径"], voxel.inputs[0])
-    links.new(voxel.outputs[0], minimum.inputs[0])
-    links.new(minimum.outputs[0], to_sdf.inputs["Voxel Size"])
-    links.new(to_sdf.outputs["SDF Grid"], to_mesh.inputs["Grid"])
-    links.new(to_mesh.outputs["Mesh"], smooth.inputs["Mesh"])
-    links.new(smooth.outputs["Mesh"], node_out.inputs["几何"])
-    return group
-
 
 def build_voxel_subgroup():
     inputs = (

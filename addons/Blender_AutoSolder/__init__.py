@@ -17,7 +17,7 @@ from .panel import VIEW3D_PT_solder_on_intersection
 bl_info = {
     "name": "Blender_AutoSolder",
     "author": "StarAsh042",
-    "version": (0, 9, 0),
+    "version": (0, 9, 1),
     "blender": (5, 3, 0),
     "location": "3D 视图 > 右键菜单或侧栏 > 焊锡 > 交界线焊锡",
     "description": "沿两个闭合网格的交界线生成焊锡环。",
