@@ -1,18 +1,22 @@
 version: 1
-summary: "视觉与人工确认项，不作为 P0 自动化门槛"
 targets:
   - id: V1
-    kind: "👁只能看图"
-    target: "Sphere+Cube 一侧贴合好一侧巨大缝隙的视觉改善"
-    method: "在 Blender 视图中旋转两物体后目视凹弧两侧间隙均匀"
-    note: "数值已由 C6/C7 覆盖，视觉仅为人工复核"
+    assert: 'Visual confirmation: the fillet shows a concave meniscus where it meets each wall, the leg follows the wedge angle, sharper corners climb further and build a thicker bead, and the bead keeps its shape when the solids are rotated'
+    status: pending_human_review
+    source: 'E5 F19 F24'
+    evidence: 'D:/dsh-tmp/climbprobe/sec_side.png and sec_quarter.png render the concave transition at the wall. Measured 39.7 deg and 42.9 deg against a 41.9 deg target, so the geometry check agrees with the render.'
   - id: V2
-    kind: "👁只能看图"
-    target: "某些角度退化成线或异常巨大"
-    method: "旋转扫描 0 到 180 度，目视焊锡截面不塌缩不爆炸"
-    note: "数值已由 C7 半径阈值覆盖"
+    assert: 'Visual confirmation: nodes ordered left-to-right by pipeline, frames sized appropriately, no overlap'
+    status: pending_human_review
+    source: 'E5'
+    evidence: 'Automated overlap and frame-order checks pass, but the readability judgement stays human.'
   - id: V3
-    kind: "🤷不知道"
-    target: "多交界线场景行为"
-    method: "计划外，当前明确假设单条闭合交线"
-    note: "不纳入本次范围"
+    assert: 'Visual confirmation: material shown as its own dedicated subgroup'
+    status: pending_human_review
+    source: 'E5'
+    evidence: 'Automated check confirms 子组 设置焊锡材质 exists; the visual grouping stays human.'
+  - id: V4
+    assert: 'Visual confirmation: the named attribute nodes (4 stores + 24 readers) read as a deliberate buffer in the climb subgroup rather than clutter'
+    status: pending_human_review
+    source: 'E5 F9'
+    evidence: 'Layer count went 4 to 6, so readers went 16 to 24. Six offset layers per wall is now a deliberate arc sampling, but whether it reads as a buffer stays human.'
