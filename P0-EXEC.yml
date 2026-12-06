@@ -89,7 +89,7 @@ checks:
     assert: 'Version 0.9.2, schema 9, PR11 open/unmerged with Why body and badge'
     run: 'grep -n "version" addons/Blender_AutoSolder/__init__.py; grep -n "^SCHEMA_VERSION" addons/Blender_AutoSolder/geometry.py; gh api repos/StarAsh042/Blender_AutoSolder/pulls/11'
     expect: 'version (0, 9, 2), SCHEMA_VERSION = 9, state=open, merged=false, body starts ## Why'
-    measured: 'version (0, 9, 2) at __init__.py:20; SCHEMA_VERSION = 9 at geometry.py:19; pulls/11 state=open, merged=false, merged_at=null, base=fix-per-seam-wedge-fit, head=refactor/six-area-pipeline, head sha 921018cc39954dbbe760187607b9d6e4cadfbbd0, body 3269 chars starting ## Why with the dsh badge'
+    measured: 'version (0, 9, 2) at __init__.py:20; SCHEMA_VERSION = 9 at geometry.py:19; pulls/11 state=open, merged=false, merged_at=null, base=fix-per-seam-wedge-fit, head=refactor/six-area-pipeline, head sha 21b5e1f38b5a29495296aeff81f460f074f60e88, changed_files 11, additions 1835, deletions 993, ahead_by 10 behind_by 0, body 4555 chars starting ## Why with the dsh badge'
     result: pass
     source: 'F9 F24'
   - id: C14
